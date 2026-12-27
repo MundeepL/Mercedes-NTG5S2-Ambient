@@ -1,9 +1,9 @@
 # Mercedes Multi-Zone Ambient Lighting Controller
 OEM+ addressable RGBW ambient lighting system designed and tested using the following platforms: **Mercedes W205 (pre-facelift), iOS**
 
-> **Status: Work in progress** — Colours, interface, 3D-printed enclosures/couplers, and CAN-bus features are still being refined.
+> **Status: Work in progress** — Interface (`index.html`), 3D-printed enclosures/couplers, and CAN-bus ID mappings are still being refined.
 
-A DIY **ESP32-C3 + SK6812 RGBW (NeoPixel)** upgrade for pre-facelift **Mercedes-Benz C-Class (W205, 2014–2018)** cars equipped with the factory 3-colour ambient lighting (*Solar Amber, Polar Ice Blue, Neutral White*). It utilises the existing 3-pin ambient lighting wiring and OEM acrylic light guides—paired with custom perf-board carrier nodes and 3D-printed light-pipe couplers—for an OEM+ look without any rewiring, with additional CAN-bus reactions as an optional advanced setup.
+A DIY **ESP32-C3 + SK6812 RGBW (NeoPixel)** upgrade for pre-facelift **Mercedes-Benz C-Class (W205, 2014–2018)** cars equipped with the factory 3-colour ambient lighting (*Solar Amber, Polar Ice Blue, Neutral White*). It utilises the existing 3-pin ambient lighting wiring and OEM acrylic light guides—paired with custom perf-board carrier nodes and 3D-printed light-pipe couplers—for an OEM+ look without any rewiring, with additional read-only CAN-bus reactions as an optional advanced setup.
 
 Also aimed at similar NTG 5.0–5.2 Mercedes models using the 3-wire analog PWM ambient layout (verify plugs before ordering):
 * GLC-Class (X253 / C253, ~2015–2019 pre-facelift)
@@ -16,30 +16,43 @@ Also aimed at similar NTG 5.0–5.2 Mercedes models using the 3-wire analog PWM 
 * [Colours, Zones & Modes](LIGHTMODES.md) — Colour tables, factory Color Worlds, and tuning controls.
 * [Advanced CAN-Bus Integration](ADVANCED_SETUP.md) — Optional read-only `CAN B` wiring, ID capture, and reactive modes.
 
-## Prerequisites & Parts
-You do not need automotive software experience for the core build. Just basic soldering, multimeter checks, USB flashing, and care removing trim clips:
-* **Tools & Fabrication:** Soldering iron, multimeter, wire strippers, heatshrink, fleece loom tape, plastic trim tools, Arduino IDE, USB data cable, and a 3D printer (PETG or ASA filament recommended for cabin heat resistance).
-* **Core hardware:** 5× ESP32-C3 boards (1 master + 4 door slaves), 5× perf-board carrier assemblies, 5× buck converters set to `5.00 V`, `SK6812` RGBW NeoPixel LEDs (`GRBW`, 800 kHz, Natural White ~4000K–4500K), plus per-node `1N5819` diodes, `10 kΩ`/`3.3 kΩ` dividers on `GPIO 2`/`3`, a `330 Ω` data resistor on `GPIO 4`, and a `470 µF` capacitor on the `5 V` rail.
-* **3D-Printed Parts:** Custom node enclosures and optical couplers to mate the `SK6812` emitters flush to the OEM acrylic light guides.
-* **Optional CAN hardware (master only):** 1× `SN65HVD230` 3.3 V CAN transceiver with the `120 Ω` termination jumper left open mid-bus.
+## Prerequisites & Shopping List
+You do not need automotive software experience for the core build—just basic soldering, multimeter checks, USB flashing, and care removing trim clips.
+
+### Tools & Fabrication
+* Soldering iron, solder, multimeter, wire strippers, heatshrink tubing, plastic trim removal tools, Arduino IDE, USB-C data cable, and a 3D printer (PETG or ASA filament recommended for cabin heat resistance).
+
+### Parts & Bill of Materials (5-Node Build + Spares)
+| Qty | Component | Exact Spec to Order | Purpose |
+| :--- | :--- | :--- | :--- |
+| **6×** | **ESP32-C3 SuperMini** | USB-C, 4 MB Flash, single-sided SMD layout | 1× Centre Console Master + 4× Door Slaves + 1× Spare |
+| **1×** | **SK6812 RGBW LED Strip** | 1 m or 2 m, **Natural White (4000K–4500K)**, `GRBW`, 800 kHz, 144 LEDs/m (or 60 LEDs/m), IP30 non-waterproof, black PCB | Single-pixel coupons for light guides + short strips for footwells/cubby |
+| **6×** | **DC-DC Buck Converter** | **Mini-360** (`17 × 11 mm`) or **MP1584EN**, pre-calibrated to `5.00 V` | Drops 12 V–14.4 V car power to regulated `5.00 V` |
+| **10×** | **Schottky Diodes** | `1N5819` (2 per node) | Power OR-ing from factory Blue & Amber PWM lines |
+| **1×** | **Resistors (1/4 W)** | 10× `10 kΩ`, 10× `3.3 kΩ`, 5× `330 Ω` | `GPIO 2`/`3` voltage dividers & `GPIO 4` data protection |
+| **1×** | **Electrolytic Capacitors** | 5× `100 µF` (25 V/35 V) + 5× `470 µF` (10 V/16 V) | Input PWM smoothing before buck + `5 V` output rail smoothing |
+| **1×** | **Perf-Board & Headers** | 5× `5 × 7 cm` double-sided perf-board + `2.54 mm` female pin headers | Socketed carrier boards (snapped to `18 × 12` holes per node) |
+| **1×** | **Connectors & Wiring** | 3-pin `JST-XH` (`2.54 mm`) sets, `30 AWG` silicone wire, `Tesa 51608` fleece loom tape | Detachable LED leads, tight door routing, rattle-free wrapping |
+| **1×** | **3D Filament & Foil Tape** | Black **PETG or ASA** (`1.75 mm`) + self-adhesive aluminium foil tape | Heat-resistant enclosures/couplers + internal light-pipe reflector |
+| **1×** | **CAN Transceiver *(Optional)*** | `SN65HVD230` 3.3 V CAN breakout board (leave `120 Ω` jumper open) | Read-only `CAN B` listener on Master (`GPIO 5` / `GPIO 6`) |
 
 ## How It Works
-* **OEM fallback first:** Each node reads data from the existing ambient lighting `Blue` and `Amber` PWM lines (`GPIO 2` and `GPIO 3`) so factory colours and dimming work seamlessly.
-* **True RGBW White Mixing:** Dedicated `W` channel diodes blend with `R,G,B` values to reproduce crisp OEM-grade cool whites, warm ambers, and soft pastel tones without the colour shift of mixed RGB.
-* **Wireless sync:** The centre console master module broadcasts a packed `SyncPacket` over **ESP-NOW** to the four door slaves and saves state in NVS flash (`Preferences`).
-* **Audio-friendly operation:** BLE (`MB-Ambient-BLE`) accepts live `R,G,B,W` changes without interrupting Apple CarPlay or Bluetooth audio; the Wi-Fi tuner (`192.168.4.1`) only starts on demand through a specific scroll wheel sequence from the existing 3-colour ambient lighting setting screen.
-* **Read-only CAN (optional advanced setup):** When wired, the master listens at 125 kbps in `TWAI_MODE_LISTEN_ONLY`, so it cannot transmit frames that interfere with the vehicle's CAN bus.
+* **Stealth OEM Fallback & Directional Unlock:** Boots in the last saved state (`mode = 0` Stealth OEM Follow or `mode = 1` Custom RGBW). Scrolling **6 steps forward within 5 seconds** on the COMAND Ambient Colour screen unlocks Custom Mode, breathes a soft ~3.4 s Emerald Green wave across the cabin, and launches the **`MB Ambient`** Wi-Fi hotspot (`http://192.168.4.1` / `http://mb-ambient.local`); scrolling **6 steps backward within 5 seconds** returns to Stealth OEM Mode and closes Wi-Fi.
+* **Phone-Free Preset Cycling:** Once Custom Mode is unlocked, single forward/backward clicks on the factory COMAND ambient wheel cycle directly through the `presets.json` colour table stored on the master—no phone required while driving.
+* **True RGBW White Mixing:** Dedicated Natural White (`W`) diodes blend with `R,G,B` channels to reproduce crisp OEM-grade cool whites, warm ambers, and soft pastel tones without the colour shift of mixed RGB.
+* **Flash-Once Wireless Door Sync:** The centre console master broadcasts a 25-byte `SyncPacket` over **ESP-NOW** to the four door slaves (`DOOR_FL`, `DOOR_FR`, `DOOR_RL`, `DOOR_RR`), including per-door courtesy override masking (`doorMask`) so door cards never need to be opened again after initial install.
+* **Unified Web UI & Over-the-Air Updates:** When **`MB Ambient`** Wi-Fi is active, `index.html` provides live RGBW/zone tuning plus an integrated OTA uploader (`/update`) for `index.html`, `presets.json`, and `master.ino.bin`.
+* **Read-Only CAN (Optional Advanced Setup):** When wired, the master listens on `CAN B` at 125 kbps in `TWAI_MODE_LISTEN_ONLY`, triggering per-door courtesy white and Dynamic Select drive-mode pulses without ever transmitting onto the vehicle bus.
 
 ## Repository Structure
-* `README.md` — Project overview, prerequisites, architecture summary, and builder notes.
+* `README.md` — Project overview, shopping list, architecture summary, and builder notes.
 * `INSTALL.md` — Step-by-step build, trim fitment, and post-install checks.
-* `LIGHTMODES.md` — Colour tables, zones, and animation settings.
-* `ADVANCED_SETUP.md` — Optional `CAN B` tap and ID-sniffing workflow to update lighting based on specific events (e.g. temporarily pulses green when selecting Eco, blue for Comfort, orange for Sport and red for Sport+ driving modes).
-* `firmware/` — `master.ino`, `slaves.ino`, and `can_sniffer.ino`.
-* `hardware/` — Perf-board layout diagrams and STL/STEP files for enclosures and light-guide couplers *(WIP)*.
+* `LIGHTMODES.md` — RGBW colour tables, zones, and animation settings.
+* `ADVANCED_SETUP.md` — Optional `CAN B` tap and ID-sniffing workflow for door-open and drive-mode reactions.
+* `firmware/` — `master.ino`, `slaves.ino`, and `presets.json`.
+* `hardware/` — KiCad schematic (`mb-ambient-node.kicad_sch`), perf-board layout, and 3D-printable enclosures/couplers *(WIP)*.
 
 ## Builder Notes & Known WIP Items
-* Reconcile `NUM_LEDS 82` (`0–1` waterfall, `2–81` under-dash) in `master.ino` with the wiring notes.
-* Update `SyncPacket`, BLE characteristic payload, and colour tables to support independent `R,G,B,W` white-mixing channels.
-* Confirm the `"poc3"` NVS namespace and final folder paths before cutting a tagged release.
-* Treat starter CAN IDs (`0x236`, `0x240`, `0x1E5`) as provisional until verified on the target vehicle.
+* Finalise `index.html` single-page tuner and unified `/update` drawer (`presets.json`, `index.html`, `master.ino.bin`).
+* Design 3D-printable PETG/ASA node enclosures and optical light-guide couplers for the W205 door and waterfall acrylic pipes.
+* Verify starter `CAN B` IDs (`0x236` door status, `0x240` Dynamic Select) on the target UK RHD vehicle via `/api/can-log`.
