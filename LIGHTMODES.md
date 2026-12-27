@@ -1,15 +1,12 @@
 # Colours, Zones & Modes
 
 ## Modes & Controls
-* **`mode = 0` (OEM Follow):** Tracks the factory *Solar*, *Polar*, and *Neutral* PWM state and maps them to calibrated `SK6812` RGBW mixes.
-* **`mode = 1` (Custom Mode):** Uses primary (`r1, g1, b1, w1`) and drift (`r2, g2, b2, w2`) RGBW values with `anim`:
-  * `0`: Static Glow
-  * `1`: Welcome Cascade
-  * `2`: Front-to-Back Wave (`waveSpeed`, `waveDepth`, `phaseStep`)
-  * `3`: Two-Tone Spatial Drift
-* **RGB + W White Mixing:** Dedicated Natural White (`W`) diodes blend with `R, G, B` channels to produce clean OEM-grade warm tones, cool whites, and pastel shades without the colour shift of mixed RGB.
-* **Zone caps & balance:** Adjust `dashLvl`, `waterfallLvl`, `frontDoorLvl`, `rearDoorLvl`, and `handlePct` in the tuner to keep trim lines crisp without overpowering indirect glow.
-* **Wi-Fi tuner:** Open on demand at `192.168.4.1` (`MB Ambient`) (http://192.168.4.1 or http://mb-ambient.local), unlocked by scrolling 6 steps forward within 5 seconds, then use **Preview Live** or **Save & Close Wi-Fi**.
+* **Stealth OEM Follow (`mode = 0`):** Reads the car's Blue and Amber PWM signals directly so the cabin behaves identically to the stock 3-colour system (*Solar*, *Polar*, *Neutral*).
+* **Custom Mode (`mode = 1`):** Unlocked by scrolling **6 steps forward within 5 seconds** on the COMAND Ambient Colour menu, triggering a ~3.2 s **Warm Champagne** cabin sweep before loading your active RGBW state (`r1..w1`, `r2..w2`) and animation (`0` Static, `1` Welcome, `2` Wave, `3` Drift).
+* **Phone-Free COMAND Wheel Cycling:** While in Custom Mode, each single forward or backward click on the COMAND scroll wheel steps directly through all **74 presets** in `presets.json` (`0–63` monochrome shades followed by `64–73` two-tone Color Worlds) and saves your selection automatically. Scrolling **6 rapid steps backward within 5 seconds** returns to Stealth OEM Mode and closes the Wi-Fi hotspot.
+* **RGB + W White Mixing:** Dedicated Natural White (`W`) diodes blend with `R, G, B` channels for accurate cool whites, warm whites, and soft pastels without RGB colour shift.
+* **Zone Balance:** Fine-tune `waterfallLvl`, `frontDoorLvl`, `rearDoorLvl`, and `handlePct` in the web tuner so direct light pipes stand out cleanly above indirect handle and pocket lighting.
+* **Wi-Fi Tuner & OTA Updates:** Launches on demand at **`http://192.168.4.1`** / **`http://mb-ambient.local`** (`MB Ambient` network) when Custom Mode unlocks, providing live slider control, preset selection, and wireless uploads for `index.html`, `presets.json`, and `master.ino.bin`.
 
 ## Factory W205 Hardware Zones (2-Zone Split)
 * **Zone 1 (Direct Trim Lines):** Waterfall centre console left/right light pipes and 4× upper door trim contours.
