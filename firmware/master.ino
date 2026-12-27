@@ -24,17 +24,23 @@
 #define SERVICE_UUID      "4fafc201-1fb5-459e-8fcc-c5c9c331914b"
 #define CHAR_UUID         "beb5483e-36e1-4688-b7f5-ea07361b26a8"
 
+// Door bitmasks for doorMask (also usable later by CAN B door-open handlers)
+#define MASK_DOOR_FL      0x01
+#define MASK_DOOR_FR      0x02
+#define MASK_DOOR_RL      0x04
+#define MASK_DOOR_RR      0x08
+
 Adafruit_NeoPixel strip(TOTAL_LEDS, LED_PIN, NEO_GRBW + NEO_KHZ800);
 WebServer server(80);
 Preferences prefs;
 
 // ============================================================================
-// 2. SHARED ESP-NOW SYNC PACKET
+// 2. SHARED ESP-NOW SYNC PACKET (25 Bytes — Matches slaves.ino exactly)
 // ============================================================================
 struct __attribute__((packed)) SyncPacket {
   uint8_t  magic;
-  uint8_t  mode;          // 0 = OEM Follow, 1 = Custom RGBW
-  uint8_t  anim;          // 0 = Static, 1 = Welcome, 2 = Wave, 3 = Drift
+  uint8_t  mode;          // 0 = OEM Follow (Stealth), 1 = Custom RGBW
+  uint8_t  anim;          // 0 = Static, 1 = Welcome, 2 = Wave, 3 = Drift, 4 = Soft Green Unlock Breath
   uint8_t  r1, g1, b1, w1;
   uint8_t  r2, g2, b2, w2;
   uint8_t  masterBright;
@@ -46,6 +52,8 @@ struct __attribute__((packed)) SyncPacket {
   uint8_t  waveSpeed;
   uint8_t  waveDepth;
   uint8_t  phaseStep;
+  uint8_t  doorMask;      // Bitmask: 0x01=FL, 0x02=FR, 0x04=RL, 0x08=RR
+  uint8_t  ovR, ovG, ovB, ovW; // Per-door override RGBW colour
 };
 
 SyncPacket state = {
@@ -53,20 +61,31 @@ SyncPacket state = {
   0, 0, 0, 255,
   0, 90, 255, 180,
   200, 100, 100, 100, 100, 75,
-  30, 40, 64
+  30, 40, 64,
+  0x00,
+  0, 0, 0, 255
 };
 
 uint8_t broadcastAddr[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 bool wifiTunerActive = false;
+unsigned long wifiAutoCloseMs = 0;
 unsigned long lastSyncMs = 0;
-unsigned long bootMs = 0;
+
+// Soft unlock green breath tracking (~3.4s total across cabin)
+bool unlockWaveActive = false;
+unsigned long unlockWaveStartMs = 0;
+uint8_t savedCustomAnim = 0;
 
 // ============================================================================
 // 3. NVS PERSISTENCE & ESP-NOW BROADCAST
 // ============================================================================
 void saveState() {
+  SyncPacket toSave = state;
+  if (toSave.anim == 4) toSave.anim = savedCustomAnim;
+  toSave.doorMask = 0x00; // Never persist transient door-open overrides to flash
+
   prefs.begin("mb-ambient", false);
-  prefs.putBytes("cfg", &state, sizeof(SyncPacket));
+  prefs.putBytes("cfg", &toSave, sizeof(SyncPacket));
   prefs.end();
 }
 
@@ -75,7 +94,11 @@ void loadState() {
   if (prefs.getBytesLength("cfg") == sizeof(SyncPacket)) {
     SyncPacket saved;
     prefs.getBytes("cfg", &saved, sizeof(SyncPacket));
-    if (saved.magic == 0xA5) state = saved;
+    if (saved.magic == 0xA5) {
+      if (saved.anim == 4) saved.anim = 0;
+      saved.doorMask = 0x00;
+      state = saved;
+    }
   }
   prefs.end();
 }
@@ -101,7 +124,6 @@ class ColorBleCallback : public BLECharacteristicCallbacks {
       if (parsed == 4) {
         state.w1 = constrain(w, 0, 255);
       } else {
-        // Auto-extract white channel from legacy 3-byte RGB writes
         uint8_t minVal = min(state.r1, min(state.g1, state.b1));
         state.w1 = minVal;
         state.r1 -= minVal;
@@ -116,24 +138,27 @@ class ColorBleCallback : public BLECharacteristicCallbacks {
 };
 
 // ============================================================================
-// 5. WI-FI TUNER & JSON API (192.168.4.1)
+// 5. WI-FI TUNER & OTA WEB SERVER (192.168.4.1)
 // ============================================================================
-void startWifiTuner() {
-  if (wifiTunerActive) return;
-  WiFi.softAP("W205-Ambient-Tuner");
-  wifiTunerActive = true;
+void startWifiTuner(unsigned long autoCloseDurationMs = 0) {
+  if (!wifiTunerActive) {
+    WiFi.softAP("W205-Ambient-Tuner");
+    wifiTunerActive = true;
+  }
+  wifiAutoCloseMs = (autoCloseDurationMs > 0) ? (millis() + autoCloseDurationMs) : 0;
 }
 
 void stopWifiTuner() {
   if (!wifiTunerActive) return;
   WiFi.softAPdisconnect(true);
   wifiTunerActive = false;
+  wifiAutoCloseMs = 0;
 }
 
 void handleGetState() {
   JsonDocument doc;
   doc["mode"] = state.mode;
-  doc["anim"] = state.anim;
+  doc["anim"] = (state.anim == 4) ? savedCustomAnim : state.anim;
   doc["r1"] = state.r1; doc["g1"] = state.g1; doc["b1"] = state.b1; doc["w1"] = state.w1;
   doc["r2"] = state.r2; doc["g2"] = state.g2; doc["b2"] = state.b2; doc["w2"] = state.w2;
   doc["masterBright"] = state.masterBright;
@@ -145,6 +170,8 @@ void handleGetState() {
   doc["waveSpeed"]    = state.waveSpeed;
   doc["waveDepth"]    = state.waveDepth;
   doc["phaseStep"]    = state.phaseStep;
+  doc["doorMask"]     = state.doorMask;
+  doc["ovR"] = state.ovR; doc["ovG"] = state.ovG; doc["ovB"] = state.ovB; doc["ovW"] = state.ovW;
 
   String out;
   serializeJson(doc, out);
@@ -160,6 +187,11 @@ void handlePostState() {
   if (deserializeJson(doc, server.arg("plain"))) {
     server.send(400, "application/json", "{\"error\":\"bad json\"}");
     return;
+  }
+
+  if (unlockWaveActive) {
+    unlockWaveActive = false;
+    state.anim = savedCustomAnim;
   }
 
   if (doc["mode"].is<int>())         state.mode = doc["mode"];
@@ -181,6 +213,11 @@ void handlePostState() {
   if (doc["waveSpeed"].is<int>())    state.waveSpeed = doc["waveSpeed"];
   if (doc["waveDepth"].is<int>())    state.waveDepth = doc["waveDepth"];
   if (doc["phaseStep"].is<int>())    state.phaseStep = doc["phaseStep"];
+  if (doc["doorMask"].is<int>())     state.doorMask = doc["doorMask"];
+  if (doc["ovR"].is<int>())          state.ovR = doc["ovR"];
+  if (doc["ovG"].is<int>())          state.ovG = doc["ovG"];
+  if (doc["ovB"].is<int>())          state.ovB = doc["ovB"];
+  if (doc["ovW"].is<int>())          state.ovW = doc["ovW"];
 
   broadcastSync();
   if (doc["save"] | false) {
@@ -196,8 +233,21 @@ void setupWebServer() {
       server.streamFile(f, "text/html");
       f.close();
     } else {
-      server.send(200, "text/plain", "Upload index.html to LittleFS or POST /api/state");
+      server.send(200, "text/html",
+        "<body style='font-family:sans-serif;background:#111;color:#fff;padding:2rem'>"
+        "<h3>No index.html uploaded yet.</h3><a href='/upload' style='color:#4ade80'>Go to OTA Uploader</a></body>");
     }
+  });
+
+  server.on("/upload", HTTP_GET, []() {
+    server.send(200, "text/html",
+      "<!DOCTYPE html><html><body style='font-family:sans-serif;background:#111;color:#fff;padding:2rem'>"
+      "<h2>W205 Ambient — OTA Update</h2>"
+      "<p>Upload <b>index.html</b> (UI) or <b>master.ino.bin</b> (Firmware):</p>"
+      "<form method='POST' action='/update' enctype='multipart/form-data'>"
+      "<input type='file' name='update' accept='.html,.bin' required><br><br>"
+      "<button type='submit' style='padding:10px 20px;font-size:1rem'>Upload & Reboot</button>"
+      "</form></body></html>");
   });
 
   server.on("/api/state", HTTP_GET, handleGetState);
@@ -209,10 +259,15 @@ void setupWebServer() {
     stopWifiTuner();
   });
 
-  // OTA endpoint so index.html can be updated without removing centre console trim
   server.on("/update", HTTP_POST, []() {
-    server.send(200, "text/plain", Update.hasError() ? "FAIL" : "OK");
-    delay(200);
+    bool ok = !Update.hasError();
+    if (ok) {
+      prefs.begin("mb-ambient", false);
+      prefs.putBool("otaGrace", true);
+      prefs.end();
+    }
+    server.send(200, "text/plain", ok ? "Upload OK - Rebooting..." : "Upload FAILED");
+    delay(250);
     ESP.restart();
   }, []() {
     HTTPUpload &upload = server.upload();
@@ -230,7 +285,7 @@ void setupWebServer() {
 }
 
 // ============================================================================
-// 6. OEM PWM SAMPLER & COMAND SCROLL-WHEEL TRIGGER
+// 6. OEM PWM SAMPLER & DIRECTIONAL 6-STEP SCROLL TRIGGER
 // ============================================================================
 float readPwmDuty(uint8_t pin) {
   const uint32_t windowUs = 20000;
@@ -246,25 +301,72 @@ float readPwmDuty(uint8_t pin) {
   return constrain((avgMv - 150.0f) / 2850.0f, 0.0f, 1.0f);
 }
 
-// Detects 3 rapid OEM colour flips within 4s to toggle Wi-Fi Tuner AP
-void checkScrollTrigger(uint8_t oemColourCode) {
-  static uint8_t lastCode = 255;
-  static uint8_t flipCount = 0;
-  static unsigned long firstFlipMs = 0;
+// Ring order: 1 = Solar (Amber) -> 2 = Polar (Blue) -> 3 = Neutral (White) -> 1
+// 6 steps forward within 5s  -> Custom RGBW + Soft Green Breath Wave + Web UI ON
+// 6 steps backward within 5s -> Stealth OEM Mode + Web UI OFF
+void checkDirectionalScrollTrigger(uint8_t oemColourCode) {
+  static uint8_t stableCode = 0;
+  static uint8_t candidateCode = 0;
+  static unsigned long candidateSinceMs = 0;
+  static int8_t stepCount = 0;
+  static unsigned long sequenceStartMs = 0;
 
-  if (oemColourCode == 0 || oemColourCode == lastCode) return;
-  lastCode = oemColourCode;
+  if (oemColourCode == 0) {
+    stableCode = 0;
+    candidateCode = 0;
+    stepCount = 0;
+    return;
+  }
 
   unsigned long now = millis();
-  if (flipCount == 0 || (now - firstFlipMs > 4000)) {
-    flipCount = 1;
-    firstFlipMs = now;
-  } else {
-    flipCount++;
-    if (flipCount >= 3) {
-      flipCount = 0;
-      if (wifiTunerActive) stopWifiTuner();
-      else startWifiTuner();
+
+  if (oemColourCode != candidateCode) {
+    candidateCode = oemColourCode;
+    candidateSinceMs = now;
+    return;
+  }
+  if ((now - candidateSinceMs) < 120) return;
+
+  if (stableCode == 0) {
+    stableCode = candidateCode;
+    return;
+  }
+
+  if (candidateCode != stableCode) {
+    uint8_t ringDelta = (candidateCode - stableCode + 3) % 3;
+    int8_t dir = (ringDelta == 1) ? 1 : -1;
+    stableCode = candidateCode;
+
+    if (stepCount == 0 || (now - sequenceStartMs > 5000) || ((stepCount > 0) != (dir > 0))) {
+      stepCount = dir;
+      sequenceStartMs = now;
+    } else {
+      stepCount += dir;
+    }
+
+    // 6 STEPS FORWARD -> Activate Custom Mode + Soft Green Breath Wave + Web UI
+    if (stepCount >= 6) {
+      stepCount = 0;
+      savedCustomAnim = (state.anim == 4) ? 0 : state.anim;
+      state.mode = 1;
+      state.anim = 4;
+      unlockWaveActive = true;
+      unlockWaveStartMs = now;
+
+      startWifiTuner();
+      saveState();
+      broadcastSync();
+    }
+    // 6 STEPS BACKWARD -> Return to Stealth OEM Mode + Deactivate Web UI
+    else if (stepCount <= -6) {
+      stepCount = 0;
+      unlockWaveActive = false;
+      state.mode = 0;
+      state.anim = savedCustomAnim;
+
+      stopWifiTuner();
+      saveState();
+      broadcastSync();
     }
   }
 }
@@ -274,7 +376,8 @@ void setup() {
   analogSetAttenuation(ADC_11db);
 
   LittleFS.begin(true);
-  loadState();
+  loadState(); // Starts up in previous saved state (Stealth OEM or Custom RGBW)
+  savedCustomAnim = state.anim;
 
   strip.begin();
   strip.clear();
@@ -301,29 +404,47 @@ void setup() {
   BLEDevice::getAdvertising()->start();
 
   setupWebServer();
+
+  prefs.begin("mb-ambient", false);
+  bool otaGrace = prefs.getBool("otaGrace", false);
+  if (otaGrace) {
+    prefs.putBool("otaGrace", false);
+  }
+  prefs.end();
+  if (otaGrace) {
+    startWifiTuner(60000);
+  }
+
   broadcastSync();
-  bootMs = millis();
 }
 
 void loop() {
   if (wifiTunerActive) {
     server.handleClient();
+    if (wifiAutoCloseMs > 0 && millis() > wifiAutoCloseMs) {
+      stopWifiTuner();
+    }
+  }
+
+  // End the ~3.4s soft green breath wave and resume previous custom state
+  if (unlockWaveActive && (millis() - unlockWaveStartMs >= 3400)) {
+    unlockWaveActive = false;
+    state.anim = savedCustomAnim;
+    broadcastSync();
   }
 
   float blueDuty  = readPwmDuty(PIN_BLUE_SENSE);
   float amberDuty = readPwmDuty(PIN_AMBER_SENSE);
   float oemDimmer = max(blueDuty, amberDuty);
 
-  // Classify OEM colour: 0=Off, 1=Amber(Solar), 2=Blue(Polar), 3=White(Neutral)
   uint8_t oemCode = 0;
   if (oemDimmer >= 0.03f) {
     if (blueDuty > 0.08f && amberDuty > 0.08f) oemCode = 3;
     else if (amberDuty >= blueDuty) oemCode = 1;
     else oemCode = 2;
   }
-  checkScrollTrigger(oemCode);
+  checkDirectionalScrollTrigger(oemCode);
 
-  // Periodic heartbeat broadcast every 500 ms so late-waking doors sync instantly
   if (millis() - lastSyncMs >= 500) {
     broadcastSync();
   }
@@ -340,6 +461,18 @@ void loop() {
     if (oemCode == 3)      { r = 0; g = 0; b = (uint8_t)(25 * oemDimmer); w = (uint8_t)(255 * oemDimmer); }
     else if (oemCode == 1) { r = (uint8_t)(255 * oemDimmer); g = (uint8_t)(85 * oemDimmer); b = 0; w = (uint8_t)(15 * oemDimmer); }
     else                   { r = 0; g = (uint8_t)(135 * oemDimmer); b = (uint8_t)(255 * oemDimmer); w = (uint8_t)(55 * oemDimmer); }
+  } else if (unlockWaveActive) {
+    float t = (float)(millis() - unlockWaveStartMs);
+    float breath = 0.0f;
+    if (t < 2400.0f) {
+      float s = sinf((t / 2400.0f) * PI);
+      breath = s * s * 0.85f;
+    }
+    float scale = (state.masterBright / 255.0f) * breath * oemDimmer;
+    r = 0;
+    g = (uint8_t)constrain(255.0f * scale, 0, 255);
+    b = (uint8_t)constrain(40.0f * scale, 0, 255);
+    w = (uint8_t)constrain(20.0f * scale, 0, 255);
   } else {
     float scale = (state.masterBright / 255.0f) * oemDimmer;
     r = (uint8_t)constrain(state.r1 * scale, 0, 255);
@@ -348,7 +481,7 @@ void loop() {
     w = (uint8_t)constrain(state.w1 * scale, 0, 255);
   }
 
-  float wfScale = (state.mode == 0) ? 1.0f : (state.waterfallLvl / 100.0f);
+  float wfScale = (state.mode == 0 || unlockWaveActive) ? 1.0f : (state.waterfallLvl / 100.0f);
   for (int i = 0; i < WATERFALL_LEDS; i++) {
     strip.setPixelColor(i, strip.Color(r * wfScale, g * wfScale, b * wfScale, w * wfScale));
   }
