@@ -25,7 +25,7 @@ You do not need automotive software experience for the core build. Just basic so
 ## How It Works
 * **OEM fallback first:** Each node reads data from the existing ambient lighting `Blue` and `Amber` PWM lines (`GPIO 2` and `GPIO 3`) so factory colours and dimming work[cite: 2, 3, 4, 5].
 * **Wireless sync:** The centre console master module broadcasts a packed `SyncPacket` over **ESP-NOW** to the four door slaves and saves state in NVS flash (`Preferences`)[cite: 2, 3, 5].
-* **Audio-friendly operation:** BLE (`W205-Ambient-BLE`) accepts live `R,G,B` changes without interrupting Apple CarPlay or Bluetooth audio; the Wi-Fi tuner (`192.168.4.1`) only starts on demand through a specific scroll wheel sequence from the existing 3-colour ambient lighting setting screen[cite: 2, 3].
+* **Audio-friendly operation:** BLE (`MB-Ambient-BLE`) accepts live `R,G,B` changes without interrupting Apple CarPlay or Bluetooth audio; the Wi-Fi tuner (`192.168.4.1`) only starts on demand through a specific scroll wheel sequence from the existing 3-colour ambient lighting setting screen[cite: 2, 3].
 * **Read-only CAN (optional advanced setup):** When wired, the master listens at 125 kbps in `TWAI_MODE_LISTEN_ONLY`, so it cannot transmit frames that interfere with the vehicle's CAN bus[cite: 1, 2, 3, 4].
 
 ## Repository Structure
