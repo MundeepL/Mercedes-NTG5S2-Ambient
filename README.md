@@ -3,7 +3,7 @@ OEM+ addressable RGBW ambient lighting system designed and tested using the foll
 
 > **Status: Work in progress** — Interface (`index.html`), 3D-printed enclosures/couplers, and CAN-bus ID mappings are still being refined.
 
-A DIY **ESP32-C3 + SK6812 RGBW (NeoPixel)** upgrade for pre-facelift **Mercedes-Benz C-Class (W205, 2014–2018)** cars equipped with the factory 3-colour ambient lighting (*Solar Amber, Polar Ice Blue, Neutral White*). It utilises the existing 3-pin ambient lighting wiring and OEM acrylic light guides—paired with custom perf-board carrier nodes and 3D-printed light-pipe couplers—for an OEM+ look without any rewiring, with additional read-only CAN-bus reactions as an optional advanced setup.
+A DIY **ESP32-C3 + SK6812 RGBW (NeoPixel)** upgrade for pre-facelift **Mercedes-Benz C-Class (W205, 2014–2018)** cars equipped with the factory 3-colour ambient lighting (*Solar Amber, Polar Ice Blue, Neutral White*). It utilises the existing (no extra installation of wiring necessary) 3-pin ambient lighting wiring in each door and panel and existing acrylic light guides—paired with carrier nodes (can order the custom PCBs or use perf-board) and 3D-printed light-pipe couplers—for an OEM+ look without any rewiring, with additional read-only CAN-bus reactions as an optional advanced setup (CAN bus data may differ between vehicles so installers may have to read own vehicle's data).
 
 Also aimed at similar NTG 5.0–5.2 Mercedes models using the 3-wire analog PWM ambient layout (verify plugs before ordering):
 * GLC-Class (X253 / C253, ~2015–2019 pre-facelift)
@@ -17,16 +17,16 @@ Also aimed at similar NTG 5.0–5.2 Mercedes models using the 3-wire analog PWM 
 * [Advanced CAN-Bus Integration](ADVANCED_SETUP.md) — Optional read-only `CAN B` wiring, ID capture, and reactive modes.
 
 ## Prerequisites & Shopping List
-You do not need automotive software experience for the core build—just basic soldering, multimeter checks, USB flashing, and care removing trim clips.
+You do not need automotive software experience for the core build—just basic soldering, multimeter checks, USB flashing, and care when removing trim clips.
 
 ### Tools & Fabrication
-* Soldering iron, solder, multimeter, wire strippers, heatshrink tubing, plastic trim removal tools, Arduino IDE, USB-C data cable, and a 3D printer (PETG or ASA filament recommended for cabin heat resistance).
+* Soldering iron, solder, multimeter, wire strippers, heatshrink tubing, plastic trim removal tools, Arduino IDE, USB-C data cable, and a 3D printer (PETG or ASA filament recommended for  heat resistance and longevity).
 
 ### Parts & Bill of Materials (5-Node Build + Spares)
 | Qty | Component | Exact Spec to Order | Purpose |
 | :--- | :--- | :--- | :--- |
 | **6×** | **ESP32-C3 SuperMini** | USB-C, 4 MB Flash, single-sided SMD layout | 1× Centre Console Master + 4× Door Slaves + 1× Spare |
-| **1×** | **SK6812 RGBW LED Strip** | 1 m or 2 m, **Natural White (4000K–4500K)**, `GRBW`, 800 kHz, 144 LEDs/m (or 60 LEDs/m), IP30 non-waterproof, black PCB | Single-pixel coupons for light guides + short strips for footwells/cubby |
+| **1×** | **SK6812 RGBW LED Strip** | 1 m or 2 m, **Natural White (4000K–4500K)**, `GRBW`, 800 kHz, 144 LEDs/m (or 60 LEDs/m), IP30 non-waterproof, black PCB | Cut out individual LEDs for use in light guides + short strips for footwells/cubby if you choose (should have plenty left over)|
 | **6×** | **DC-DC Buck Converter** | **Mini-360** (`17 × 11 mm`) or **MP1584EN**, pre-calibrated to `5.00 V` | Drops 12 V–14.4 V car power to regulated `5.00 V` |
 | **10×** | **Schottky Diodes** | `1N5819` (2 per node) | Power OR-ing from factory Blue & Amber PWM lines |
 | **1×** | **Resistors (1/4 W)** | 10× `10 kΩ`, 10× `3.3 kΩ`, 5× `330 Ω` | `GPIO 2`/`3` voltage dividers & `GPIO 4` data protection |
@@ -35,6 +35,7 @@ You do not need automotive software experience for the core build—just basic s
 | **1×** | **Connectors & Wiring** | 3-pin `JST-XH` (`2.54 mm`) sets, `30 AWG` silicone wire, `Tesa 51608` fleece loom tape | Detachable LED leads, tight door routing, rattle-free wrapping |
 | **1×** | **3D Filament & Foil Tape** | Black **PETG or ASA** (`1.75 mm`) + self-adhesive aluminium foil tape | Heat-resistant enclosures/couplers + internal light-pipe reflector |
 | **1×** | **CAN Transceiver *(Optional)*** | `SN65HVD230` 3.3 V CAN breakout board (leave `120 Ω` jumper open) | Read-only `CAN B` listener on Master (`GPIO 5` / `GPIO 6`) |
+*Note that some of these items are not entirely necessary, but may help if you have issues - headers and sockets make ESP32-C3 removal easy without desoldering and the adhesive foil tape reflects scattered light back inside the light guides, improving efficiency/brightness*
 
 ## How It Works
 * **Stealth OEM Fallback & Directional Unlock:** Boots in the last saved state (`mode = 0` Stealth OEM Follow or `mode = 1` Custom RGBW). Scrolling **6 steps forward within 5 seconds** on the COMAND Ambient Colour screen unlocks Custom Mode, breathes a soft ~3.4 s Emerald Green wave across the cabin, and launches the **`MB Ambient`** Wi-Fi hotspot (`http://192.168.4.1` / `http://mb-ambient.local`); scrolling **6 steps backward within 5 seconds** returns to Stealth OEM Mode and closes Wi-Fi.
