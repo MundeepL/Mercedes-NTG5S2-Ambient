@@ -1,5 +1,7 @@
 # W205 OEM+ Multi-Zone Ambient Lighting Controller
 
+**CURRENTLY A WORK IN PROGRESS -> COLOURS, INTERFACE, PACKAGE DESIGN, TESTING PHASE 1, CAN READING, TESTING PHASE 2 INSTRUCTIONS**
+
 A plug-and-play, 5-node **ESP32-C3 + SK6812** addressable LED retrofit for pre-facelift **Mercedes-Benz C-Class (W205, 2014–2018)** models equipped with the factory 3-colour ambient lighting package (*Solar Amber, Polar Ice Blue, Neutral White*).
 
 Also compatible with other NTG 5.0–5.2 Mercedes-Benz models using the 3-wire analog PWM ambient architecture:
