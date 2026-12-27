@@ -9,8 +9,7 @@
   * `3`: Two-Tone Spatial Drift
 * **RGB + W White Mixing:** Dedicated Natural White (`W`) diodes blend with `R, G, B` channels to produce clean OEM-grade warm tones, cool whites, and pastel shades without the colour shift of mixed RGB.
 * **Zone caps & balance:** Adjust `dashLvl`, `waterfallLvl`, `frontDoorLvl`, `rearDoorLvl`, and `handlePct` in the tuner to keep trim lines crisp without overpowering indirect glow.
-* **BLE updates:** Write `R,G,B,W` (or legacy 3-byte `R,G,B` with auto-extracted `W`) to characteristic `beb5483e-36e1-4688-b7f5-ea07361b26a8` (service `4fafc201-1fb5-459e-8fcc-c5c9c331914b`). This updates the primary colour (`r1, g1, b1, w1`) and switches to Custom Mode.
-* **Wi-Fi tuner:** Open on demand at `192.168.4.1` (`W205-POC-Tuner`) after the colour-flip trigger, then use **Preview Live** or **Save & Close Wi-Fi**.
+* **Wi-Fi tuner:** Open on demand at `192.168.4.1` (`MB Ambient`) (http://192.168.4.1 or http://mb-ambient.local), unlocked by scrolling 6 steps forward within 5 seconds, then use **Preview Live** or **Save & Close Wi-Fi**.
 
 ## Factory W205 Hardware Zones (2-Zone Split)
 * **Zone 1 (Direct Trim Lines):** Waterfall centre console left/right light pipes and 4× upper door trim contours.
