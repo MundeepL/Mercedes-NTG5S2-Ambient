@@ -1,35 +1,34 @@
 # W205 OEM+ Multi-Zone Ambient Lighting Controller
 
-**CURRENTLY A WORK IN PROGRESS -> COLOURS, INTERFACE, PACKAGE DESIGN, TESTING PHASE 1, CAN READING, TESTING PHASE 2 INSTRUCTIONS**
+> **Status: Work in Progress** — Colours, UI/interface, enclosure design, and CAN-bus features are still evolving.
 
-A plug-and-play, 5-node **ESP32-C3 + SK6812** addressable LED retrofit for pre-facelift **Mercedes-Benz C-Class (W205, 2014–2018)** models equipped with the factory 3-colour ambient lighting package (*Solar Amber, Polar Ice Blue, Neutral White*).
+A DIY **ESP32-C3 + SK6812 (NeoPixel)** upgrade for pre-facelift **Mercedes-Benz C-Class (W205, 2014–2018)** cars with the factory 3-colour ambient lighting (*Solar Amber, Polar Ice Blue, Neutral White*). It plugs into the existing 3-pin ambient harnesses for a layered, OEM+ look without door-boot rewiring, and keeps CAN-bus reactions in an optional advanced track[cite: 2, 3, 4].
 
-Also compatible with other NTG 5.0–5.2 Mercedes-Benz models using the 3-wire analog PWM ambient architecture:
-- **GLC-Class (X253 / C253, 2015–2019 pre-facelift)**
-- **S-Class (W222 / C217 / A217, 2013–2017 pre-facelift)**
-- **V-Class / Vito (W447, 2014–2019)**
-- **CLS-Class (C218 / X218, 2014–2018) & E-Class (W212 / C207, 2013–2016)**
+Also aimed at similar NTG 5.0–5.2 Mercedes models using 3-wire analog PWM ambient wiring (verify plugs before buying):
+- GLC-Class (X253 / C253, ~2015–2019 pre-facelift)
+- S-Class (W222 / C217 / A217, ~2013–2017 pre-facelift)
+- V-Class / Vito (W447, ~2014–2019)
+- CLS-Class (C218 / X218, ~2014–2018) & E-Class (W212 / C207, ~2013–2016)[cite: 3]
 
----
+## Guides
+- [Prerequisites & Parts](PREREQUISITES.md) — Skill level, tools, and core vs. optional CAN parts[cite: 1, 2, 3, 4].
+- [Installation & Post-Install Checks](INSTALL_AND_TEST.md) — Wiring, mounting, and quick checks after the trim is back on[cite: 2, 3, 4, 5].
+- [How It Works](HOW_IT_WORKS.md) — Power, PWM sensing, ESP-NOW sync, BLE/Wi-Fi, and fail-safes[cite: 2, 3, 4, 5].
+- [Colours, Zones & Modes](COLORS_AND_MODES.md) — Colour tables, factory Color Worlds, and tuning controls[cite: 2, 3, 5, 6].
+- [Advanced CAN-Bus Add-On](ADVANCED_CAN.md) — Optional read-only `CAN B` wiring, ID capture, and reactive modes[cite: 1, 2, 3, 4, 5].
+- [Builder Notes & WIP Checklist](BUILDER_NOTES.md) — Author-only development tasks and known code/doc mismatches[cite: 1, 2, 3, 4, 5].
 
-## Key Features
-- **Zero Door-Boot Rewiring:** Each door node taps directly into the existing 3-pin factory ambient harness (`Blue +12V PWM`, `Amber +12V PWM`, `GND`) and syncs wirelessly via **ESP-NOW** (<250ms cold boot).
-- **100% OEM Stealth Fallback:** Boots into exact factory COMAND colours (*Solar*, *Polar*, *Neutral*) with native 1–5 brightness dimming until unlocked via a COMAND button long-press or colour-flip handshake.
-- **Executive Multi-Zone Brightness Ratios:** Independent brightness caps per zone (`Under-Dash` ~10%, `Door Handle Bowls` ~25%, `Door Contours` ~50%, `Centre Waterfall` ~55%) to replicate the layered W222 S-Class look without tacky hotspots.
-- **Tasteful Dynamic Modes & Spatial Phase Offset:** Supports Static Glow, OEM Welcome Cascade, Front-to-Back Imperceptible Brightness Wave, and Two-Tone Crimson/Ruby Drift with configurable spatial phase lag (`Under-Dash -> Waterfall -> Front Doors -> Rear Doors`).
-- **Interior CAN (`CAN B`, 125 kbps) Reactive Events:** Listen-only (`TWAI_MODE_LISTEN_ONLY`) integration via an `SN65HVD230` transceiver for per-door courtesy white highlights when a door opens, Reverse-gear auto-dimming, and stealth COMAND button triggers.
-- **Simultaneous CarPlay / BT Audio + BLE Updates:** Permanent BLE GATT service (`W205-Ambient-BLE`) accepts live RGB pushes (`R,G,B`) from iOS Shortcuts/companion apps without interrupting Wireless/Wired CarPlay or Bluetooth audio, alongside an on-demand Wi-Fi POC Web Tuner (`192.168.4.1`).
-
----
-
-## Repository Structure
+## Repository Layout
 ```text
 w205-oem-plus-ambient/
 ├── README.md
+├── PREREQUISITES.md
+├── INSTALL_AND_TEST.md
+├── HOW_IT_WORKS.md
+├── COLORS_AND_MODES.md
+├── ADVANCED_CAN.md
+├── BUILDER_NOTES.md
 └── firmware/
-    ├── can_sniffer/
-    │   └── can_sniffer.ino    # Step 1: Listen-only CAN-B differential event logger
-    ├── master/
-    │   └── master.ino         # Step 2: Centre Console Master (CAN + BLE + Wi-Fi POC Tuner + ESP-NOW)
-    └── slave/
-        └── slave.ino          # Step 3: Door Slave firmware (Set DOOR_INDEX 0..3)
+    ├── master/master.ino
+    ├── slave/slave.ino
+    └── can_sniffer/can_sniffer.ino
