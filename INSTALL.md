@@ -8,7 +8,7 @@ This guide covers the plug-and-play build (5× ESP32-C3 perf-board nodes tapping
 3. Lock the screw with a drop of nail varnish or hot glue so vibration cannot shift it.
 
 ## 2. Assemble & Wire the 5 Identical Perf-Board Nodes
-Build **1× centre console master** and **4× door slaves** (`DOOR_INDEX`: `0` = FL, `1` = FR, `2` = RL, `3` = RR) on compact perf-boards before housing them in your 3D-printed enclosures:
+Build **1× centre console master** and **4× door slaves** (`DOOR_POSITION`: `DOOR_FL` = Front Left, `DOOR_FR` = Front Right, `DOOR_RL` = Rear Left, `DOOR_RR` = Rear Right):
 
 ```text
 OEM 3-Pin Ambient Plug
