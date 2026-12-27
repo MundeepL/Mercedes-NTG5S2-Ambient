@@ -45,12 +45,12 @@
 Adafruit_NeoPixel strip(TOTAL_LEDS, LED_PIN, NEO_GRBW + NEO_KHZ800);
 
 // ============================================================================
-// 4. SHARED ESP-NOW SYNC PACKET (25 Bytes — Must match master.ino exactly)
+// 4. SHARED ESP-NOW SYNC PACKET (25 Bytes — Matches master.ino exactly)
 // ============================================================================
 struct __attribute__((packed)) SyncPacket {
   uint8_t  magic;         // 0xA5 validation byte
   uint8_t  mode;          // 0 = OEM Follow (Stealth), 1 = Custom RGBW
-  uint8_t  anim;          // 0 = Static, 1 = Welcome, 2 = Wave, 3 = Drift, 4 = Soft Green Unlock Breath
+  uint8_t  anim;          // 0 = Static, 1 = Welcome, 2 = Wave, 3 = Drift
   uint8_t  r1, g1, b1, w1;
   uint8_t  r2, g2, b2, w2;
   uint8_t  masterBright;  // 0..255 overall brightness
@@ -63,7 +63,7 @@ struct __attribute__((packed)) SyncPacket {
   uint8_t  waveDepth;     // 0..100 %
   uint8_t  phaseStep;     // 0..255 front-to-rear offset
   uint8_t  doorMask;      // Bitmask: 0x01=FL, 0x02=FR, 0x04=RL, 0x08=RR (1 = override active)
-  uint8_t  ovR, ovG, ovB, ovW; // Override colour (e.g. door-open courtesy white or warning pulse)
+  uint8_t  ovR, ovG, ovB, ovW; // Per-door override RGBW colour (e.g. door-open courtesy white)
 };
 
 volatile SyncPacket currentState = {
@@ -78,9 +78,7 @@ volatile SyncPacket currentState = {
 
 volatile unsigned long lastPacketMs = 0;
 unsigned long bootMs = 0;
-unsigned long unlockWaveStartMs = 0;
-uint8_t lastAnimSeen = 0;
-float overrideBlend = 0.0f; // Smooth 0.0 -> 1.0 fade for per-door courtesy override
+float overrideBlend = 0.0f; // Smooth fade-in / fade-out for per-door courtesy override
 
 // ============================================================================
 // 5. ESP-NOW RECEIVE CALLBACK (Compatible with ESP32 Core 2.x & 3.x)
@@ -124,6 +122,7 @@ void computeOemRgbw(float blueDuty, float amberDuty, uint8_t &r, uint8_t &g, uin
     return;
   }
 
+  // Both active -> Neutral White; Amber only -> Solar Amber; Blue only -> Polar Ice Blue
   if (blueDuty > 0.08f && amberDuty > 0.08f) {
     r = 0;
     g = 0;
@@ -165,18 +164,12 @@ void loop() {
   memcpy(&cfg, (const void *)&currentState, sizeof(SyncPacket));
   interrupts();
 
-  // Latch start time when master triggers Soft Unlock Green Breath (anim == 4)
-  if (cfg.anim == 4 && lastAnimSeen != 4) {
-    unlockWaveStartMs = millis();
-  }
-  lastAnimSeen = cfg.anim;
-
   // Smooth fade-in / fade-out when this specific door is targeted by doorMask
   bool thisDoorTargeted = (cfg.doorMask & THIS_DOOR_BIT) != 0;
   if (thisDoorTargeted) {
-    overrideBlend = min(1.0f, overrideBlend + 0.06f); // ~260 ms smooth fade in
+    overrideBlend = min(1.0f, overrideBlend + 0.06f); // ~260 ms fade in
   } else {
-    overrideBlend = max(0.0f, overrideBlend - 0.05f); // ~320 ms smooth fade out
+    overrideBlend = max(0.0f, overrideBlend - 0.05f); // ~320 ms fade out
   }
 
   float blueDuty  = readPwmDuty(PIN_BLUE_SENSE);
@@ -199,23 +192,6 @@ void loop() {
   if (cfg.mode == 0 || (millis() - lastPacketMs > 10000 && lastPacketMs != 0)) {
     computeOemRgbw(blueDuty, amberDuty, r, g, b, w);
     doorScale = 1.0f;
-  } else if (cfg.anim == 4) {
-    // Soft ~3.4s Emerald Green Breath: Console (0ms) -> Front Doors (450ms) -> Rear Doors (900ms)
-    float delayMs = isFront ? 450.0f : 900.0f;
-    float breathDurationMs = 2400.0f;
-    float t = (float)(millis() - unlockWaveStartMs) - delayMs;
-    float breath = 0.0f;
-
-    if (t > 0.0f && t < breathDurationMs) {
-      float s = sinf((t / breathDurationMs) * PI);
-      breath = s * s * 0.85f;
-    }
-
-    float scale = (cfg.masterBright / 255.0f) * doorScale * breath * oemDimmer;
-    r = 0;
-    g = (uint8_t)constrain(255.0f * scale, 0, 255);
-    b = (uint8_t)constrain(40.0f * scale, 0, 255);
-    w = (uint8_t)constrain(20.0f * scale, 0, 255);
   } else {
     float mix = 0.0f;
     float waveMod = 1.0f;
