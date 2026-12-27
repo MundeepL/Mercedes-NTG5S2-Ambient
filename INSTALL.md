@@ -1,10 +1,10 @@
 # Installation & Post-Install Checks
 
-This guide covers the plug-and-play build (5× ESP32-C3 perf-board nodes tapping the factory 3-pin ambient plugs) and the checks to run once everything is fitted. For optional `CAN B` wiring and ID capture, see [Advanced CAN-Bus Integration](ADVANCED_SETUP.md).
+This guide covers the 5× nodes that tap into the factory 3-pin ambient plugs and the checks to run once everything is fitted. For optional `CAN B` wiring and ID capture, see [Advanced CAN-Bus Integration](ADVANCED_SETUP.md).
 
 ## 1. Pre-Calibrate the Buck Converters
-1. Connect each buck converter (`Mini-360` / `MP1584EN`) to a 12 V bench supply.
-2. Adjust the brass potentiometer until a multimeter across `OUT+` and `OUT-` reads **`5.00 V`**.
+1. Connect each buck converter (`Mini-360` / `MP1584EN`) to a stable 12 V bench supply.
+2. Adjust the potentiometer until a multimeter across `OUT+` and `OUT-` reads **`5.00 V`**.
 3. Lock the screw with a drop of nail varnish or hot glue so vibration cannot shift it.
 
 ## 2. Assemble & Wire the 5 Identical Perf-Board Nodes
