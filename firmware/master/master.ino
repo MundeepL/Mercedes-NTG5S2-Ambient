@@ -18,6 +18,11 @@
 #define PIN_AMBER_SENSE       3
 #define SOFT_START_MS         350.0f
 #define WIFI_IDLE_TIMEOUT_MS  (5UL * 60UL * 1000UL) // 5 minutes of inactivity
+#define NVS_SAVE_DEBOUNCE_MS  2500UL
+#define SYNC_HEARTBEAT_MS     500UL
+#define PULSE_SYNC_INTERVAL_MS 40UL
+#define UNLOCK_SYNC_INTERVAL_MS 35UL
+#define PWM_SAMPLE_WINDOW_US  5000UL
 
 // Read-only CAN B (125 kbps) via SN65HVD230 3.3V transceiver
 #define CAN_TX_PIN            GPIO_NUM_5
@@ -125,6 +130,17 @@ uint8_t canLogIdx = 0;
 
 File uploadFile;
 bool uploadIsFirmware = false;
+bool uploadOk = false;
+
+static inline bool timeReached(unsigned long now, unsigned long target) {
+  return (long)(now - target) >= 0;
+}
+
+static inline uint8_t clampU8(int v, int lo = 0, int hi = 255) {
+  if (v < lo) return (uint8_t)lo;
+  if (v > hi) return (uint8_t)hi;
+  return (uint8_t)v;
+}
 
 // ============================================================================
 // 3. HELPER ENVELOPE FOR MASTER-DRIVEN BREATH WAVE
@@ -152,27 +168,33 @@ void loadPresetsFromFS() {
     return;
   }
   File f = LittleFS.open("/presets.json", "r");
-  JsonDocument doc;
-  if (deserializeJson(doc, f) || !doc["presets"].is<JsonArray>()) {
-    f.close();
+  if (!f) {
     loadDefaultPresets();
     return;
   }
+  JsonDocument doc;
+  DeserializationError err = deserializeJson(doc, f);
   f.close();
 
+  JsonArray arr = err ? JsonArray() : (doc.is<JsonArray>() ? doc.as<JsonArray>() : doc["presets"].as<JsonArray>());
+  if (err || arr.isNull()) {
+    loadDefaultPresets();
+    return;
+  }
+
   presetCount = 0;
-  for (JsonObject item : doc["presets"].as<JsonArray>()) {
+  for (JsonObject item : arr) {
     if (presetCount >= MAX_PRESETS) break;
     strlcpy(presets[presetCount].name, item["name"] | "Preset", sizeof(presets[presetCount].name));
-    presets[presetCount].r1   = item["r1"]   | 0;
-    presets[presetCount].g1   = item["g1"]   | 0;
-    presets[presetCount].b1   = item["b1"]   | 0;
-    presets[presetCount].w1   = item["w1"]   | 255;
-    presets[presetCount].r2   = item["r2"]   | presets[presetCount].r1;
-    presets[presetCount].g2   = item["g2"]   | presets[presetCount].g1;
-    presets[presetCount].b2   = item["b2"]   | presets[presetCount].b1;
-    presets[presetCount].w2   = item["w2"]   | presets[presetCount].w1;
-    presets[presetCount].anim = item["anim"] | 0;
+    presets[presetCount].r1   = clampU8(item["r1"]   | 0);
+    presets[presetCount].g1   = clampU8(item["g1"]   | 0);
+    presets[presetCount].b1   = clampU8(item["b1"]   | 0);
+    presets[presetCount].w1   = clampU8(item["w1"]   | 255);
+    presets[presetCount].r2   = clampU8(item["r2"]   | presets[presetCount].r1);
+    presets[presetCount].g2   = clampU8(item["g2"]   | presets[presetCount].g1);
+    presets[presetCount].b2   = clampU8(item["b2"]   | presets[presetCount].b1);
+    presets[presetCount].w2   = clampU8(item["w2"]   | presets[presetCount].w1);
+    presets[presetCount].anim = clampU8(item["anim"] | 0, 0, 3);
     presetCount++;
   }
   if (presetCount == 0) loadDefaultPresets();
@@ -197,6 +219,7 @@ void applyPreset(uint8_t idx, bool scheduleSave = true) {
 // ============================================================================
 void saveStateNow() {
   SyncPacket toSave = state;
+  toSave.magic = 0xA5;
   toSave.doorMask = 0x00;
 
   prefs.begin("mb-ambient", false);
@@ -223,9 +246,10 @@ void loadState() {
 void broadcastSync() {
   SyncPacket pkt = state;
   pkt.magic = 0xA5;
+  unsigned long now = millis();
 
   if (unlockWaveActive) {
-    float elapsed = (float)(millis() - unlockWaveStartMs);
+    float elapsed = (float)(now - unlockWaveStartMs);
     unlockConsoleEnv = calcBreathEnv(elapsed, 0.0f);
     float frontEnv   = calcBreathEnv(elapsed, 350.0f);
     float rearEnv    = calcBreathEnv(elapsed, 700.0f);
@@ -236,7 +260,7 @@ void broadcastSync() {
     pkt.frontDoorLvl = (uint8_t)(state.frontDoorLvl * frontEnv);
     pkt.rearDoorLvl  = (uint8_t)(state.rearDoorLvl  * rearEnv);
   } else if (canPulseActive) {
-    float t = (float)(millis() - canPulseStartMs);
+    float t = (float)(now - canPulseStartMs);
     float env = (t < 2200.0f) ? sinf((t / 2200.0f) * PI) : 0.0f;
     pkt.mode = 1;
     pkt.anim = 0;
@@ -247,7 +271,7 @@ void broadcastSync() {
   }
 
   esp_now_send(broadcastAddr, (uint8_t *)&pkt, sizeof(SyncPacket));
-  lastSyncMs = millis();
+  lastSyncMs = now;
 }
 
 // ============================================================================
@@ -282,7 +306,9 @@ void pollCanBus() {
   if (!canReady) return;
 
   twai_message_t msg;
-  while (twai_receive(&msg, 0) == ESP_OK) {
+  uint8_t drained = 0;
+  while (drained < 16 && twai_receive(&msg, 0) == ESP_OK) {
+    drained++;
     if (msg.extd || msg.rtr) continue;
 
     canLog[canLogIdx].id = msg.identifier;
@@ -387,9 +413,11 @@ void handleGetState() {
 void handleGetPresets() {
   if (LittleFS.exists("/presets.json")) {
     File f = LittleFS.open("/presets.json", "r");
-    server.streamFile(f, "application/json");
-    f.close();
-    return;
+    if (f) {
+      server.streamFile(f, "application/json");
+      f.close();
+      return;
+    }
   }
   JsonDocument doc;
   JsonArray arr = doc["presets"].to<JsonArray>();
@@ -417,11 +445,11 @@ void handleGetCanLog() {
     snprintf(idHex, sizeof(idHex), "0x%03X", (unsigned int)canLog[i].id);
     f["id"] = idHex;
     f["msAgo"] = now - canLog[i].ageMs;
-    char bytesHex[28] = {0};
+    char bytesHex[32] = {0};
     for (uint8_t b = 0; b < canLog[i].dlc; b++) {
       char tmp[4];
       snprintf(tmp, sizeof(tmp), "%02X ", canLog[i].data[b]);
-      strcat(bytesHex, tmp);
+      strlcat(bytesHex, tmp, sizeof(bytesHex));
     }
     f["data"] = bytesHex;
   }
@@ -442,36 +470,37 @@ void handlePostState() {
     return;
   }
 
-  if (unlockWaveActive) unlockWaveActive = false;
+  unlockWaveActive = false;
+  canPulseActive = false;
 
   if (doc["presetIdx"].is<int>()) {
     state.mode = 1;
-    applyPreset(doc["presetIdx"], false);
+    applyPreset((uint8_t)max(0, (int)doc["presetIdx"]), false);
   }
-  if (doc["mode"].is<int>())         state.mode = doc["mode"];
-  if (doc["anim"].is<int>())         state.anim = doc["anim"];
-  if (doc["r1"].is<int>())           state.r1 = doc["r1"];
-  if (doc["g1"].is<int>())           state.g1 = doc["g1"];
-  if (doc["b1"].is<int>())           state.b1 = doc["b1"];
-  if (doc["w1"].is<int>())           state.w1 = doc["w1"];
-  if (doc["r2"].is<int>())           state.r2 = doc["r2"];
-  if (doc["g2"].is<int>())           state.g2 = doc["g2"];
-  if (doc["b2"].is<int>())           state.b2 = doc["b2"];
-  if (doc["w2"].is<int>())           state.w2 = doc["w2"];
-  if (doc["masterBright"].is<int>()) state.masterBright = doc["masterBright"];
-  if (doc["dashLvl"].is<int>())      state.dashLvl = doc["dashLvl"];
-  if (doc["waterfallLvl"].is<int>()) state.waterfallLvl = doc["waterfallLvl"];
-  if (doc["frontDoorLvl"].is<int>()) state.frontDoorLvl = doc["frontDoorLvl"];
-  if (doc["rearDoorLvl"].is<int>())  state.rearDoorLvl = doc["rearDoorLvl"];
-  if (doc["handlePct"].is<int>())    state.handlePct = doc["handlePct"];
-  if (doc["waveSpeed"].is<int>())    state.waveSpeed = doc["waveSpeed"];
-  if (doc["waveDepth"].is<int>())    state.waveDepth = doc["waveDepth"];
-  if (doc["phaseStep"].is<int>())    state.phaseStep = doc["phaseStep"];
-  if (doc["doorMask"].is<int>())     state.doorMask = doc["doorMask"];
-  if (doc["ovR"].is<int>())          state.ovR = doc["ovR"];
-  if (doc["ovG"].is<int>())          state.ovG = doc["ovG"];
-  if (doc["ovB"].is<int>())          state.ovB = doc["ovB"];
-  if (doc["ovW"].is<int>())          state.ovW = doc["ovW"];
+  if (doc["mode"].is<int>())         state.mode = clampU8(doc["mode"], 0, 1);
+  if (doc["anim"].is<int>())         state.anim = clampU8(doc["anim"], 0, 3);
+  if (doc["r1"].is<int>())           state.r1 = clampU8(doc["r1"]);
+  if (doc["g1"].is<int>())           state.g1 = clampU8(doc["g1"]);
+  if (doc["b1"].is<int>())           state.b1 = clampU8(doc["b1"]);
+  if (doc["w1"].is<int>())           state.w1 = clampU8(doc["w1"]);
+  if (doc["r2"].is<int>())           state.r2 = clampU8(doc["r2"]);
+  if (doc["g2"].is<int>())           state.g2 = clampU8(doc["g2"]);
+  if (doc["b2"].is<int>())           state.b2 = clampU8(doc["b2"]);
+  if (doc["w2"].is<int>())           state.w2 = clampU8(doc["w2"]);
+  if (doc["masterBright"].is<int>()) state.masterBright = clampU8(doc["masterBright"]);
+  if (doc["dashLvl"].is<int>())      state.dashLvl = clampU8(doc["dashLvl"], 0, 100);
+  if (doc["waterfallLvl"].is<int>()) state.waterfallLvl = clampU8(doc["waterfallLvl"], 0, 100);
+  if (doc["frontDoorLvl"].is<int>()) state.frontDoorLvl = clampU8(doc["frontDoorLvl"], 0, 100);
+  if (doc["rearDoorLvl"].is<int>())  state.rearDoorLvl = clampU8(doc["rearDoorLvl"], 0, 100);
+  if (doc["handlePct"].is<int>())    state.handlePct = clampU8(doc["handlePct"], 0, 100);
+  if (doc["waveSpeed"].is<int>())    state.waveSpeed = clampU8(doc["waveSpeed"], 1, 100);
+  if (doc["waveDepth"].is<int>())    state.waveDepth = clampU8(doc["waveDepth"], 0, 100);
+  if (doc["phaseStep"].is<int>())    state.phaseStep = clampU8(doc["phaseStep"]);
+  if (doc["doorMask"].is<int>())     state.doorMask = clampU8(doc["doorMask"], 0, 0x0F);
+  if (doc["ovR"].is<int>())          state.ovR = clampU8(doc["ovR"]);
+  if (doc["ovG"].is<int>())          state.ovG = clampU8(doc["ovG"]);
+  if (doc["ovB"].is<int>())          state.ovB = clampU8(doc["ovB"]);
+  if (doc["ovW"].is<int>())          state.ovW = clampU8(doc["ovW"]);
 
   broadcastSync();
   if (doc["save"] | false) {
@@ -483,17 +512,19 @@ void handlePostState() {
 void serveIndex() {
   if (LittleFS.exists("/index.html")) {
     File f = LittleFS.open("/index.html", "r");
-    server.streamFile(f, "text/html");
-    f.close();
-  } else {
-    server.send(200, "text/html",
-      "<!DOCTYPE html><html><body style='font-family:sans-serif;background:#111;color:#fff;padding:2rem'>"
-      "<h2>MB Ambient — Setup & Updates</h2>"
-      "<form method='POST' action='/update' enctype='multipart/form-data'>"
-      "<input type='file' name='update' accept='.html,.json,.bin' required><br><br>"
-      "<button type='submit' style='padding:10px 20px'>Upload File</button>"
-      "</form></body></html>");
+    if (f) {
+      server.streamFile(f, "text/html");
+      f.close();
+      return;
+    }
   }
+  server.send(200, "text/html",
+    "<!DOCTYPE html><html><body style='font-family:sans-serif;background:#111;color:#fff;padding:2rem'>"
+    "<h2>MB Ambient — Setup & Updates</h2>"
+    "<form method='POST' action='/update' enctype='multipart/form-data'>"
+    "<input type='file' name='update' accept='.html,.json,.bin' required><br><br>"
+    "<button type='submit' style='padding:10px 20px'>Upload File</button>"
+    "</form></body></html>");
 }
 
 void setupWebServer() {
@@ -516,38 +547,52 @@ void setupWebServer() {
   server.on("/update", HTTP_POST, []() {
     touchWifiActivity();
     if (uploadIsFirmware) {
-      bool ok = !Update.hasError();
-      if (ok) {
+      if (uploadOk) {
         prefs.begin("mb-ambient", false);
         prefs.putBool("otaGrace", true);
         prefs.end();
+        server.send(200, "application/json", "{\"ok\":true,\"reboot\":true}");
+        delay(250);
+        ESP.restart();
+      } else {
+        server.send(500, "application/json", "{\"ok\":false,\"error\":\"ota_failed\"}");
       }
-      server.send(200, "application/json", ok ? "{\"ok\":true,\"reboot\":true}" : "{\"ok\":false}");
-      delay(250);
-      ESP.restart();
     } else {
       loadPresetsFromFS();
-      server.send(200, "application/json", "{\"ok\":true,\"reboot\":false}");
+      server.send(200, "application/json", uploadOk ? "{\"ok\":true,\"reboot\":false}" : "{\"ok\":false}");
     }
   }, []() {
     touchWifiActivity();
     HTTPUpload &upload = server.upload();
     if (upload.status == UPLOAD_FILE_START) {
+      uploadOk = false;
       String fname = upload.filename;
+      fname.toLowerCase();
       if (fname.endsWith(".bin")) {
         uploadIsFirmware = true;
-        Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH);
+        uploadOk = Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH);
       } else {
         uploadIsFirmware = false;
         String path = fname.endsWith(".json") ? "/presets.json" : "/index.html";
         uploadFile = LittleFS.open(path, "w");
+        uploadOk = (bool)uploadFile;
       }
-    } else if (upload.status == UPLOAD_FILE_WRITE) {
-      if (uploadIsFirmware) Update.write(upload.buf, upload.currentSize);
-      else if (uploadFile)  uploadFile.write(upload.buf, upload.currentSize);
+    } else if (upload.status == UPLOAD_FILE_WRITE && uploadOk) {
+      if (uploadIsFirmware) {
+        if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) uploadOk = false;
+      } else if (uploadFile) {
+        if (uploadFile.write(upload.buf, upload.currentSize) != upload.currentSize) uploadOk = false;
+      }
     } else if (upload.status == UPLOAD_FILE_END) {
-      if (uploadIsFirmware) Update.end(true);
-      else if (uploadFile)  uploadFile.close();
+      if (uploadIsFirmware) {
+        uploadOk = uploadOk && Update.end(true) && !Update.hasError();
+      } else if (uploadFile) {
+        uploadFile.close();
+      }
+    } else if (upload.status == UPLOAD_FILE_ABORTED) {
+      uploadOk = false;
+      if (uploadIsFirmware) Update.abort();
+      else if (uploadFile) { uploadFile.close(); }
     }
   });
 }
@@ -556,10 +601,9 @@ void setupWebServer() {
 // 8. OEM PWM SAMPLER, STEALTH TRIGGER & PHONE-FREE PRESET CYCLING
 // ============================================================================
 float readPwmDuty(uint8_t pin) {
-  const uint32_t windowUs = 20000;
   uint32_t start = micros();
   uint32_t sumMv = 0, samples = 0;
-  while (micros() - start < windowUs) {
+  while ((micros() - start) < PWM_SAMPLE_WINDOW_US) {
     sumMv += analogReadMilliVolts(pin);
     samples++;
   }
@@ -569,7 +613,7 @@ float readPwmDuty(uint8_t pin) {
   return constrain((avgMv - 150.0f) / 2850.0f, 0.0f, 1.0f);
 }
 
-void handleComandWheel(uint8_t oemColourCode) {
+void handleComandWheel(uint8_t oemColourCode, unsigned long now) {
   static uint8_t stableCode = 0;
   static uint8_t candidateCode = 0;
   static unsigned long candidateSinceMs = 0;
@@ -582,8 +626,6 @@ void handleComandWheel(uint8_t oemColourCode) {
     stepCount = 0;
     return;
   }
-
-  unsigned long now = millis();
 
   if (oemColourCode != candidateCode) {
     candidateCode = oemColourCode;
@@ -680,9 +722,10 @@ void setup() {
 }
 
 void loop() {
+  unsigned long now = millis();
   pollCanBus();
 
-  float bootElapsed = (float)(millis() - bootMs);
+  float bootElapsed = (float)(now - bootMs);
   float bootFade = 1.0f;
   if (bootElapsed < SOFT_START_MS) {
     float s = sinf((bootElapsed / SOFT_START_MS) * (PI * 0.5f));
@@ -690,34 +733,35 @@ void loop() {
   }
 
   if (wifiTunerActive && webServerRunning) {
-    unsigned long now = millis();
     dnsServer.processNextRequest();
     server.handleClient();
 
-    if ((wifiAutoCloseMs > 0 && (long)(now - wifiAutoCloseMs) >= 0) ||
-        ((long)(now - lastWifiActivityMs) >= (long)WIFI_IDLE_TIMEOUT_MS)) {
+    if ((wifiAutoCloseMs > 0 && timeReached(now, wifiAutoCloseMs)) ||
+        timeReached(now, lastWifiActivityMs + WIFI_IDLE_TIMEOUT_MS)) {
       stopWifiTuner();
     }
   }
 
-  if (pendingNvsSave && (millis() - lastSaveRequestMs >= 2500)) {
+  if (pendingNvsSave && timeReached(now, lastSaveRequestMs + NVS_SAVE_DEBOUNCE_MS)) {
     saveStateNow();
   }
 
   if (unlockWaveActive) {
-    if (millis() - unlockWaveStartMs >= 3200) {
+    if (timeReached(now, unlockWaveStartMs + 3200)) {
       unlockWaveActive = false;
       broadcastSync();
-    } else if (millis() - lastSyncMs >= 30) {
+    } else if (timeReached(now, lastSyncMs + UNLOCK_SYNC_INTERVAL_MS)) {
       broadcastSync();
     }
   }
 
   if (canPulseActive) {
-    if (millis() - canPulseStartMs >= 2200) {
+    if (timeReached(now, canPulseStartMs + 2200)) {
       canPulseActive = false;
+      broadcastSync();
+    } else if (timeReached(now, lastSyncMs + PULSE_SYNC_INTERVAL_MS)) {
+      broadcastSync();
     }
-    broadcastSync();
   }
 
   float blueDuty  = readPwmDuty(PIN_BLUE_SENSE);
@@ -730,16 +774,16 @@ void loop() {
     else if (amberDuty >= blueDuty) oemCode = 1;
     else oemCode = 2;
   }
-  handleComandWheel(oemCode);
+  handleComandWheel(oemCode, now);
 
-  if (millis() - lastSyncMs >= 500) {
+  if (timeReached(now, lastSyncMs + SYNC_HEARTBEAT_MS)) {
     broadcastSync();
   }
 
   if (oemDimmer < 0.03f && !canPulseActive) {
     strip.clear();
     strip.show();
-    delay(25);
+    delay(20);
     return;
   }
 
@@ -747,40 +791,40 @@ void loop() {
   float dimmer = max(oemDimmer, 0.25f);
 
   if (canPulseActive) {
-    float t = (float)(millis() - canPulseStartMs);
+    float t = (float)(now - canPulseStartMs);
     float env = (t < 2200.0f) ? sinf((t / 2200.0f) * PI) : 0.0f;
     float scale = (state.masterBright / 255.0f) * env * dimmer * bootFade;
-    r = (uint8_t)(pulseR * scale);
-    g = (uint8_t)(pulseG * scale);
-    b = (uint8_t)(pulseB * scale);
-    w = (uint8_t)(pulseW * scale);
+    r = clampU8((int)(pulseR * scale));
+    g = clampU8((int)(pulseG * scale));
+    b = clampU8((int)(pulseB * scale));
+    w = clampU8((int)(pulseW * scale));
   } else if (state.mode == 0) {
     float oemFade = oemDimmer * bootFade;
-    if (oemCode == 3)      { r = 0; g = 0; b = (uint8_t)(25 * oemFade); w = (uint8_t)(255 * oemFade); }
-    else if (oemCode == 1) { r = (uint8_t)(255 * oemFade); g = (uint8_t)(85 * oemFade); b = 0; w = (uint8_t)(15 * oemFade); }
-    else                   { r = 0; g = (uint8_t)(135 * oemFade); b = (uint8_t)(255 * oemFade); w = (uint8_t)(55 * oemFade); }
+    if (oemCode == 3)      { r = 0; g = 0; b = clampU8((int)(25 * oemFade)); w = clampU8((int)(255 * oemFade)); }
+    else if (oemCode == 1) { r = clampU8((int)(255 * oemFade)); g = clampU8((int)(85 * oemFade)); b = 0; w = clampU8((int)(15 * oemFade)); }
+    else                   { r = 0; g = clampU8((int)(135 * oemFade)); b = clampU8((int)(255 * oemFade)); w = clampU8((int)(55 * oemFade)); }
   } else if (unlockWaveActive) {
     float scale = (state.masterBright / 255.0f) * unlockConsoleEnv * oemDimmer * bootFade;
-    r = (uint8_t)constrain(UNLOCK_R * scale, 0, 255);
-    g = (uint8_t)constrain(UNLOCK_G * scale, 0, 255);
-    b = (uint8_t)constrain(UNLOCK_B * scale, 0, 255);
-    w = (uint8_t)constrain(UNLOCK_W * scale, 0, 255);
+    r = clampU8((int)(UNLOCK_R * scale));
+    g = clampU8((int)(UNLOCK_G * scale));
+    b = clampU8((int)(UNLOCK_B * scale));
+    w = clampU8((int)(UNLOCK_W * scale));
   } else {
     float scale = (state.masterBright / 255.0f) * oemDimmer * bootFade;
-    r = (uint8_t)constrain(state.r1 * scale, 0, 255);
-    g = (uint8_t)constrain(state.g1 * scale, 0, 255);
-    b = (uint8_t)constrain(state.b1 * scale, 0, 255);
-    w = (uint8_t)constrain(state.w1 * scale, 0, 255);
+    r = clampU8((int)(state.r1 * scale));
+    g = clampU8((int)(state.g1 * scale));
+    b = clampU8((int)(state.b1 * scale));
+    w = clampU8((int)(state.w1 * scale));
   }
 
   float wfScale = (state.mode == 0 || unlockWaveActive || canPulseActive) ? 1.0f : (state.waterfallLvl / 100.0f);
   for (int i = 0; i < WATERFALL_LEDS; i++) {
-    strip.setPixelColor(i, strip.Color(r * wfScale, g * wfScale, b * wfScale, w * wfScale));
+    strip.setPixelColor(i, strip.Color(clampU8((int)(r * wfScale)), clampU8((int)(g * wfScale)), clampU8((int)(b * wfScale)), clampU8((int)(w * wfScale))));
   }
   for (int i = WATERFALL_LEDS; i < TOTAL_LEDS; i++) {
     strip.setPixelColor(i, strip.Color(r, g, b, w));
   }
 
   strip.show();
-  delay(16);
+  delay(12);
 }
