@@ -13,38 +13,37 @@
 // ============================================================================
 // 1. HARDWARE, NETWORK, CAN-B & LED CONFIG
 // ============================================================================
-#define LED_PIN           4
-#define PIN_BLUE_SENSE    2
-#define PIN_AMBER_SENSE   3
+#define LED_PIN               4
+#define PIN_BLUE_SENSE        2
+#define PIN_AMBER_SENSE       3
+#define SOFT_START_MS         350.0f
+#define WIFI_IDLE_TIMEOUT_MS  (5UL * 60UL * 1000UL) // 5 minutes of inactivity
 
 // Read-only CAN B (125 kbps) via SN65HVD230 3.3V transceiver
-#define CAN_TX_PIN        GPIO_NUM_5
-#define CAN_RX_PIN        GPIO_NUM_6
-#define CAN_ENABLED       true
+#define CAN_TX_PIN            GPIO_NUM_5
+#define CAN_RX_PIN            GPIO_NUM_6
+#define CAN_ENABLED           true
 
-// Provisional W205 CAN B IDs (verify/adjust via http://192.168.4)
-#define CAN_ID_DOORS      0x236   // Door status bits (FL, FR, RL, RR)
-#define CAN_ID_DRIVEMODE  0x240   // Dynamic Select (Eco / Comfort / Sport / Sport+)
+#define CAN_ID_DOORS          0x236
+#define CAN_ID_DRIVEMODE      0x240
 
-#define AP_SSID           "MB Ambient"
-#define MDNS_HOSTNAME     "mb-ambient"
+#define AP_SSID               "MB Ambient"
+#define MDNS_HOSTNAME         "mb-ambient"
 
-#define WATERFALL_LEDS    2
-#define CONSOLE_LEDS      2
-#define TOTAL_LEDS        (WATERFALL_LEDS + CONSOLE_LEDS)
-#define MAX_PRESETS       96
+#define WATERFALL_LEDS        2
+#define CONSOLE_LEDS          2
+#define TOTAL_LEDS            (WATERFALL_LEDS + CONSOLE_LEDS)
+#define MAX_PRESETS           96
 
-// Door bitmasks for doorMask
-#define MASK_DOOR_FL      0x01
-#define MASK_DOOR_FR      0x02
-#define MASK_DOOR_RL      0x04
-#define MASK_DOOR_RR      0x08
+#define MASK_DOOR_FL          0x01
+#define MASK_DOOR_FR          0x02
+#define MASK_DOOR_RL          0x04
+#define MASK_DOOR_RR          0x08
 
-// Mercedes-Benz Warm Champagne / Warm White unlock sweep colour
-#define UNLOCK_R          255
-#define UNLOCK_G          140
-#define UNLOCK_B          15
-#define UNLOCK_W          160
+#define UNLOCK_R              255
+#define UNLOCK_G              140
+#define UNLOCK_B              15
+#define UNLOCK_W              160
 
 Adafruit_NeoPixel strip(TOTAL_LEDS, LED_PIN, NEO_GRBW + NEO_KHZ800);
 WebServer server(80);
@@ -69,7 +68,7 @@ struct __attribute__((packed)) SyncPacket {
   uint8_t  waveSpeed;
   uint8_t  waveDepth;
   uint8_t  phaseStep;
-  uint8_t  doorMask;      // Bitmask: 0x01=FL, 0x02=FR, 0x04=RL, 0x08=RR
+  uint8_t  doorMask;
   uint8_t  ovR, ovG, ovB, ovW;
 };
 
@@ -96,17 +95,18 @@ SyncPacket state = {
 
 uint8_t broadcastAddr[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 bool wifiTunerActive = false;
+bool webServerRunning = false;
 unsigned long wifiAutoCloseMs = 0;
+unsigned long lastWifiActivityMs = 0;
 unsigned long lastSyncMs = 0;
 unsigned long lastSaveRequestMs = 0;
+unsigned long bootMs = 0;
 bool pendingNvsSave = false;
 
-// Master-driven unlock sweep state (~3.2s Warm Champagne / Warm White cabin breath)
 bool unlockWaveActive = false;
 unsigned long unlockWaveStartMs = 0;
 float unlockConsoleEnv = 0.0f;
 
-// CAN-Bus reactive state & ring buffer for live browser inspection
 bool canReady = false;
 bool canPulseActive = false;
 unsigned long canPulseStartMs = 0;
@@ -133,7 +133,7 @@ float calcBreathEnv(float elapsedMs, float delayMs) {
   float t = elapsedMs - delayMs;
   if (t <= 0.0f || t >= 2200.0f) return 0.0f;
   float s = sinf((t / 2200.0f) * PI);
-  return s * s * 0.85f; // Gentle sin^2 curve capped at 85%
+  return s * s * 0.85f;
 }
 
 // ============================================================================
@@ -197,7 +197,7 @@ void applyPreset(uint8_t idx, bool scheduleSave = true) {
 // ============================================================================
 void saveStateNow() {
   SyncPacket toSave = state;
-  toSave.doorMask = 0x00; // Never persist transient door-open overrides
+  toSave.doorMask = 0x00;
 
   prefs.begin("mb-ambient", false);
   prefs.putBytes("cfg", &toSave, sizeof(SyncPacket));
@@ -224,7 +224,6 @@ void broadcastSync() {
   SyncPacket pkt = state;
   pkt.magic = 0xA5;
 
-  // 1. Master-driven Warm Champagne / Warm White Unlock Sweep (Console -> Front -> Rear)
   if (unlockWaveActive) {
     float elapsed = (float)(millis() - unlockWaveStartMs);
     unlockConsoleEnv = calcBreathEnv(elapsed, 0.0f);
@@ -236,9 +235,7 @@ void broadcastSync() {
     pkt.r1 = UNLOCK_R; pkt.g1 = UNLOCK_G; pkt.b1 = UNLOCK_B; pkt.w1 = UNLOCK_W;
     pkt.frontDoorLvl = (uint8_t)(state.frontDoorLvl * frontEnv);
     pkt.rearDoorLvl  = (uint8_t)(state.rearDoorLvl  * rearEnv);
-  }
-  // 2. Transient CAN Dynamic Select Drive-Mode Pulse
-  else if (canPulseActive) {
+  } else if (canPulseActive) {
     float t = (float)(millis() - canPulseStartMs);
     float env = (t < 2200.0f) ? sinf((t / 2200.0f) * PI) : 0.0f;
     pkt.mode = 1;
@@ -294,7 +291,6 @@ void pollCanBus() {
     memcpy(canLog[canLogIdx].data, msg.data, min((uint8_t)8, msg.data_length_code));
     canLogIdx = (canLogIdx + 1) % CAN_LOG_SIZE;
 
-    // 1. Door Ajar Status (0x236) -> Per-Door Courtesy White Override
     if (msg.identifier == CAN_ID_DOORS && msg.data_length_code >= 2) {
       uint8_t raw = msg.data[1];
       uint8_t newMask = 0x00;
@@ -307,20 +303,17 @@ void pollCanBus() {
         state.doorMask = newMask;
         broadcastSync();
       }
-    }
-
-    // 2. Dynamic Select Drive Mode (0x240) -> 2.2s Cabin Colour Pulse
-    else if (msg.identifier == CAN_ID_DRIVEMODE && msg.data_length_code >= 1) {
+    } else if (msg.identifier == CAN_ID_DRIVEMODE && msg.data_length_code >= 1) {
       uint8_t dm = msg.data[0] & 0x0F;
       if (dm != lastDriveModeByte) {
         bool firstSeen = (lastDriveModeByte == 0xFF);
         lastDriveModeByte = dm;
         if (!firstSeen) {
           switch (dm) {
-            case 0x01: triggerDriveModePulse(0,   255, 70,  0);  break; // Eco -> Emerald Green
-            case 0x02: triggerDriveModePulse(0,   145, 255, 35); break; // Comfort -> Polar Blue
-            case 0x03: triggerDriveModePulse(255, 90,  0,   0);  break; // Sport -> Solar Orange
-            case 0x04: triggerDriveModePulse(255, 0,   0,   0);  break; // Sport+ -> Pure Red
+            case 0x01: triggerDriveModePulse(0,   255, 70,  0);  break;
+            case 0x02: triggerDriveModePulse(0,   145, 255, 35); break;
+            case 0x03: triggerDriveModePulse(255, 90,  0,   0);  break;
+            case 0x04: triggerDriveModePulse(255, 0,   0,   0);  break;
             default: break;
           }
         }
@@ -330,20 +323,35 @@ void pollCanBus() {
 }
 
 // ============================================================================
-// 7. WI-FI TUNER, UNIFIED OTA UPLOADER & JSON API
+// 7. WI-FI TUNER, IDLE TIMEOUT, UNIFIED OTA UPLOADER & JSON API
 // ============================================================================
+void touchWifiActivity() {
+  lastWifiActivityMs = millis();
+}
+
 void startWifiTuner(unsigned long autoCloseDurationMs = 0) {
+  unsigned long now = millis();
+  touchWifiActivity();
+
   if (!wifiTunerActive) {
     WiFi.softAP(AP_SSID);
     dnsServer.start(53, "*", WiFi.softAPIP());
     MDNS.begin(MDNS_HOSTNAME);
+    if (!webServerRunning) {
+      server.begin();
+      webServerRunning = true;
+    }
     wifiTunerActive = true;
   }
-  wifiAutoCloseMs = (autoCloseDurationMs > 0) ? (millis() + autoCloseDurationMs) : 0;
+  wifiAutoCloseMs = (autoCloseDurationMs > 0) ? (now + autoCloseDurationMs) : 0;
 }
 
 void stopWifiTuner() {
-  if (!wifiTunerActive) return;
+  if (!wifiTunerActive && !webServerRunning) return;
+  if (webServerRunning) {
+    server.stop();
+    webServerRunning = false;
+  }
   dnsServer.stop();
   MDNS.end();
   WiFi.softAPdisconnect(true);
@@ -423,6 +431,7 @@ void handleGetCanLog() {
 }
 
 void handlePostState() {
+  touchWifiActivity();
   if (!server.hasArg("plain")) {
     server.send(400, "application/json", "{\"error\":\"no body\"}");
     return;
@@ -433,10 +442,7 @@ void handlePostState() {
     return;
   }
 
-  // Cancel unlock sweep immediately if user starts adjusting UI
-  if (unlockWaveActive) {
-    unlockWaveActive = false;
-  }
+  if (unlockWaveActive) unlockWaveActive = false;
 
   if (doc["presetIdx"].is<int>()) {
     state.mode = 1;
@@ -483,7 +489,6 @@ void serveIndex() {
     server.send(200, "text/html",
       "<!DOCTYPE html><html><body style='font-family:sans-serif;background:#111;color:#fff;padding:2rem'>"
       "<h2>MB Ambient — Setup & Updates</h2>"
-      "<p>Upload <b>index.html</b> (UI), <b>presets.json</b> (Colour Table), or <b>master.ino.bin</b> (Firmware):</p>"
       "<form method='POST' action='/update' enctype='multipart/form-data'>"
       "<input type='file' name='update' accept='.html,.json,.bin' required><br><br>"
       "<button type='submit' style='padding:10px 20px'>Upload File</button>"
@@ -501,6 +506,7 @@ void setupWebServer() {
   server.on("/api/can-log", HTTP_GET, handleGetCanLog);
 
   server.on("/api/wifi-close", HTTP_POST, []() {
+    touchWifiActivity();
     saveStateNow();
     server.send(200, "application/json", "{\"ok\":true}");
     delay(150);
@@ -508,6 +514,7 @@ void setupWebServer() {
   });
 
   server.on("/update", HTTP_POST, []() {
+    touchWifiActivity();
     if (uploadIsFirmware) {
       bool ok = !Update.hasError();
       if (ok) {
@@ -523,6 +530,7 @@ void setupWebServer() {
       server.send(200, "application/json", "{\"ok\":true,\"reboot\":false}");
     }
   }, []() {
+    touchWifiActivity();
     HTTPUpload &upload = server.upload();
     if (upload.status == UPLOAD_FILE_START) {
       String fname = upload.filename;
@@ -542,8 +550,6 @@ void setupWebServer() {
       else if (uploadFile)  uploadFile.close();
     }
   });
-
-  server.begin();
 }
 
 // ============================================================================
@@ -603,8 +609,6 @@ void handleComandWheel(uint8_t oemColourCode) {
       stepCount += dir;
     }
 
-    // A. IN STEALTH OEM MODE (mode == 0):
-    //    6 steps forward within 5s -> Custom RGBW + Master-Driven Warm Champagne Sweep + Web UI ON
     if (state.mode == 0) {
       if (stepCount >= 6) {
         stepCount = 0;
@@ -616,11 +620,7 @@ void handleComandWheel(uint8_t oemColourCode) {
         saveStateNow();
         broadcastSync();
       }
-    }
-    // B. IN CUSTOM MODE (mode == 1):
-    //    - 6 steps backward within 5s -> Return to Stealth OEM Mode + close Wi-Fi
-    //    - Every single forward/backward click -> Cycle presets.json without a phone
-    else {
+    } else {
       if (stepCount <= -6) {
         stepCount = 0;
         unlockWaveActive = false;
@@ -666,24 +666,36 @@ void setup() {
 
   prefs.begin("mb-ambient", false);
   bool otaGrace = prefs.getBool("otaGrace", false);
-  if (otaGrace) {
-    prefs.putBool("otaGrace", false);
-  }
+  if (otaGrace) prefs.putBool("otaGrace", false);
   prefs.end();
+
   if (otaGrace) {
     startWifiTuner(60000);
+  } else {
+    stopWifiTuner();
   }
 
   broadcastSync();
+  bootMs = millis();
 }
 
 void loop() {
   pollCanBus();
 
-  if (wifiTunerActive) {
+  float bootElapsed = (float)(millis() - bootMs);
+  float bootFade = 1.0f;
+  if (bootElapsed < SOFT_START_MS) {
+    float s = sinf((bootElapsed / SOFT_START_MS) * (PI * 0.5f));
+    bootFade = s * s;
+  }
+
+  if (wifiTunerActive && webServerRunning) {
+    unsigned long now = millis();
     dnsServer.processNextRequest();
     server.handleClient();
-    if (wifiAutoCloseMs > 0 && millis() > wifiAutoCloseMs) {
+
+    if ((wifiAutoCloseMs > 0 && (long)(now - wifiAutoCloseMs) >= 0) ||
+        ((long)(now - lastWifiActivityMs) >= (long)WIFI_IDLE_TIMEOUT_MS)) {
       stopWifiTuner();
     }
   }
@@ -692,13 +704,12 @@ void loop() {
     saveStateNow();
   }
 
-  // Master-driven ~3.2s Warm Champagne / Warm White unlock sweep across all zones
   if (unlockWaveActive) {
     if (millis() - unlockWaveStartMs >= 3200) {
       unlockWaveActive = false;
-      broadcastSync(); // Restores true saved custom RGBW & door levels cleanly
+      broadcastSync();
     } else if (millis() - lastSyncMs >= 30) {
-      broadcastSync(); // ~33 Hz smooth front-to-back sweep to all 4 doors
+      broadcastSync();
     }
   }
 
@@ -738,23 +749,24 @@ void loop() {
   if (canPulseActive) {
     float t = (float)(millis() - canPulseStartMs);
     float env = (t < 2200.0f) ? sinf((t / 2200.0f) * PI) : 0.0f;
-    float scale = (state.masterBright / 255.0f) * env * dimmer;
+    float scale = (state.masterBright / 255.0f) * env * dimmer * bootFade;
     r = (uint8_t)(pulseR * scale);
     g = (uint8_t)(pulseG * scale);
     b = (uint8_t)(pulseB * scale);
     w = (uint8_t)(pulseW * scale);
   } else if (state.mode == 0) {
-    if (oemCode == 3)      { r = 0; g = 0; b = (uint8_t)(25 * oemDimmer); w = (uint8_t)(255 * oemDimmer); }
-    else if (oemCode == 1) { r = (uint8_t)(255 * oemDimmer); g = (uint8_t)(85 * oemDimmer); b = 0; w = (uint8_t)(15 * oemDimmer); }
-    else                   { r = 0; g = (uint8_t)(135 * oemDimmer); b = (uint8_t)(255 * oemDimmer); w = (uint8_t)(55 * oemDimmer); }
+    float oemFade = oemDimmer * bootFade;
+    if (oemCode == 3)      { r = 0; g = 0; b = (uint8_t)(25 * oemFade); w = (uint8_t)(255 * oemFade); }
+    else if (oemCode == 1) { r = (uint8_t)(255 * oemFade); g = (uint8_t)(85 * oemFade); b = 0; w = (uint8_t)(15 * oemFade); }
+    else                   { r = 0; g = (uint8_t)(135 * oemFade); b = (uint8_t)(255 * oemFade); w = (uint8_t)(55 * oemFade); }
   } else if (unlockWaveActive) {
-    float scale = (state.masterBright / 255.0f) * unlockConsoleEnv * oemDimmer;
+    float scale = (state.masterBright / 255.0f) * unlockConsoleEnv * oemDimmer * bootFade;
     r = (uint8_t)constrain(UNLOCK_R * scale, 0, 255);
     g = (uint8_t)constrain(UNLOCK_G * scale, 0, 255);
     b = (uint8_t)constrain(UNLOCK_B * scale, 0, 255);
     w = (uint8_t)constrain(UNLOCK_W * scale, 0, 255);
   } else {
-    float scale = (state.masterBright / 255.0f) * oemDimmer;
+    float scale = (state.masterBright / 255.0f) * oemDimmer * bootFade;
     r = (uint8_t)constrain(state.r1 * scale, 0, 255);
     g = (uint8_t)constrain(state.g1 * scale, 0, 255);
     b = (uint8_t)constrain(state.b1 * scale, 0, 255);
