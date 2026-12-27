@@ -35,6 +35,7 @@ You do not need automotive software experience for the core build—just basic s
 | **1×** | **Connectors & Wiring** | 3-pin `JST-XH` (`2.54 mm`) sets, `30 AWG` silicone wire, `Tesa 51608` fleece loom tape | Detachable LED leads, tight door routing, rattle-free wrapping |
 | **1×** | **3D Filament & Foil Tape** | Black **PETG or ASA** (`1.75 mm`) + self-adhesive aluminium foil tape | Heat-resistant enclosures/couplers + internal light-pipe reflector |
 | **1×** | **CAN Transceiver *(Optional)*** | `SN65HVD230` 3.3 V CAN breakout board (leave `120 Ω` jumper open) | Read-only `CAN B` listener on Master (`GPIO 5` / `GPIO 6`) |
+
 *Note that some of these items are not entirely necessary, but may help if you have issues - headers and sockets make ESP32-C3 removal easy without desoldering and the adhesive foil tape reflects scattered light back inside the light guides, improving efficiency/brightness*
 
 ## How It Works
