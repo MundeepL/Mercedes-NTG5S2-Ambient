@@ -3,34 +3,41 @@
 #include <Adafruit_NeoPixel.h>
 
 // ============================================================================
-// 1. SELECT THIS DOOR POSITION BEFORE FLASHING
-//    Options: DOOR_FL (Front Left), DOOR_FR (Front Right),
-//             DOOR_RL (Rear Left),  DOOR_RR (Rear Right)
+// 1. UNCOMMENT ONE DOOR POSITION BEFORE FLASHING
 // ============================================================================
-enum DoorPosition : uint8_t {
-  DOOR_FL = 0,
-  DOOR_FR = 1,
-  DOOR_RL = 2,
-  DOOR_RR = 3
-};
-
-#define THIS_DOOR       DOOR_FL
+#define DOOR_FL   // Front Left
+// #define DOOR_FR   // Front Right
+// #define DOOR_RL   // Rear Left
+// #define DOOR_RR   // Rear Right
 
 // ============================================================================
-// 2. DOOR LED LAYOUT (SK6812 RGBW)
+// 2. COMPILE-TIME DOOR VALIDATION
+// ============================================================================
+#if (defined(DOOR_FL) + defined(DOOR_FR) + defined(DOOR_RL) + defined(DOOR_RR)) != 1
+  #error "Uncomment EXACTLY ONE door position (DOOR_FL, DOOR_FR, DOOR_RL, or DOOR_RR) before compiling!"
+#endif
+
+#if defined(DOOR_FL) || defined(DOOR_FR)
+  #define IS_FRONT_DOOR true
+#else
+  #define IS_FRONT_DOOR false
+#endif
+
+// ============================================================================
+// 3. DOOR HARDWARE & SK6812 RGBW LED LAYOUT
 // ============================================================================
 #define LED_PIN         4
 #define PIN_BLUE_SENSE  2
 #define PIN_AMBER_SENSE 3
 
 #define ZONE1_COUNT     1   // Upper door trim light guide pixel(s)
-#define ZONE2_COUNT     2   // Handle recess + lower pocket pixel(s)
+#define ZONE2_COUNT     2   // Handle recess + lower map pocket pixel(s)
 #define TOTAL_LEDS      (ZONE1_COUNT + ZONE2_COUNT)
 
 Adafruit_NeoPixel strip(TOTAL_LEDS, LED_PIN, NEO_GRBW + NEO_KHZ800);
 
 // ============================================================================
-// 3. SHARED ESP-NOW SYNC PACKET (Must match master.ino exactly)
+// 4. SHARED ESP-NOW SYNC PACKET (Must match master.ino exactly)
 // ============================================================================
 struct __attribute__((packed)) SyncPacket {
   uint8_t  magic;         // 0xA5 validation byte
@@ -43,7 +50,7 @@ struct __attribute__((packed)) SyncPacket {
   uint8_t  waterfallLvl;  // 0..100 %
   uint8_t  frontDoorLvl;  // 0..100 %
   uint8_t  rearDoorLvl;   // 0..100 %
-  uint8_t  handlePct;     // 0..100 % relative to door level
+  uint8_t  handlePct;     // 0..100 % relative to door trim level
   uint8_t  waveSpeed;     // 1..100
   uint8_t  waveDepth;     // 0..100 %
   uint8_t  phaseStep;     // 0..255 front-to-rear offset
@@ -61,7 +68,7 @@ volatile unsigned long lastPacketMs = 0;
 unsigned long bootMs = 0;
 
 // ============================================================================
-// 4. ESP-NOW RECEIVE CALLBACK (Supports ESP32 Core 2.x and 3.x)
+// 5. ESP-NOW RECEIVE CALLBACK (Compatible with ESP32 Core 2.x & 3.x)
 // ============================================================================
 #if ESP_IDF_VERSION_MAJOR >= 5
 void onDataRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
@@ -75,10 +82,10 @@ void onDataRecv(const uint8_t *mac, const uint8_t *data, int len) {
 }
 
 // ============================================================================
-// 5. OEM PWM DUTY CYCLE SAMPLER (Works with or without RC smoothing caps)
+// 6. OEM PWM DUTY CYCLE SAMPLER
 // ============================================================================
 float readPwmDuty(uint8_t pin) {
-  const uint32_t windowUs = 20000; // 20 ms covers multiple OEM PWM cycles
+  const uint32_t windowUs = 20000; // 20 ms window covers multiple OEM PWM cycles
   uint32_t start = micros();
   uint32_t sumMv = 0;
   uint32_t samples = 0;
@@ -149,7 +156,7 @@ void loop() {
   float amberDuty = readPwmDuty(PIN_AMBER_SENSE);
   float oemDimmer = max(blueDuty, amberDuty);
 
-  // Shut LEDs off cleanly if factory door module cuts ambient power
+  // Shut LEDs off cleanly when the Door Control Module cuts ambient power
   if (oemDimmer < 0.03f) {
     strip.clear();
     strip.show();
@@ -158,7 +165,7 @@ void loop() {
   }
 
   uint8_t r = 0, g = 0, b = 0, w = 0;
-  bool isFront = (THIS_DOOR == DOOR_FL || THIS_DOOR == DOOR_FR);
+  bool isFront = IS_FRONT_DOOR;
   float doorScale = (isFront ? cfg.frontDoorLvl : cfg.rearDoorLvl) / 100.0f;
 
   // Fallback to OEM Follow if mode == 0 or master hasn't synced in 10s
@@ -173,8 +180,7 @@ void loop() {
     if (cfg.anim == 1) { // Welcome Cascade
       float elapsed = (now - bootMs) / 1000.0f;
       float delaySec = isFront ? 0.0f : 0.35f;
-      float ramp = constrain((elapsed - delaySec) / 1.2f, 0.0f, 1.0f);
-      waveMod = ramp;
+      waveMod = constrain((elapsed - delaySec) / 1.2f, 0.0f, 1.0f);
     } else if (cfg.anim == 2) { // Front-to-Back Wave
       float phase = isFront ? 0.0f : (cfg.phaseStep / 255.0f) * TWO_PI;
       float freq = 0.2f + (cfg.waveSpeed / 100.0f) * 2.5f;
