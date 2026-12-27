@@ -17,17 +17,13 @@
 #define PIN_AMBER_SENSE   3
 
 #define AP_SSID           "MB Ambient"
-#define MDNS_HOSTNAME     "mb-ambient"   // Accessible at http://mb-ambient.local or http://192.168.4.1
+#define MDNS_HOSTNAME     "mb-ambient"
 
-#define WATERFALL_LEDS    2   // Indices 0..1: Left/Right waterfall light pipes
-#define CONSOLE_LEDS      2   // Indices 2..3: Cupholder / centre cubby
+#define WATERFALL_LEDS    2
+#define CONSOLE_LEDS      2
 #define TOTAL_LEDS        (WATERFALL_LEDS + CONSOLE_LEDS)
 
-// Door bitmasks for doorMask (usable by CAN B door-open handlers)
-#define MASK_DOOR_FL      0x01
-#define MASK_DOOR_FR      0x02
-#define MASK_DOOR_RL      0x04
-#define MASK_DOOR_RR      0x08
+#define MAX_PRESETS       96
 
 Adafruit_NeoPixel strip(TOTAL_LEDS, LED_PIN, NEO_GRBW + NEO_KHZ800);
 WebServer server(80);
@@ -35,7 +31,7 @@ DNSServer dnsServer;
 Preferences prefs;
 
 // ============================================================================
-// 2. SHARED ESP-NOW SYNC PACKET (25 Bytes — Matches slaves.ino exactly)
+// 2. SHARED ESP-NOW SYNC PACKET & PRESET TABLE
 // ============================================================================
 struct __attribute__((packed)) SyncPacket {
   uint8_t  magic;
@@ -52,9 +48,20 @@ struct __attribute__((packed)) SyncPacket {
   uint8_t  waveSpeed;
   uint8_t  waveDepth;
   uint8_t  phaseStep;
-  uint8_t  doorMask;      // Bitmask: 0x01=FL, 0x02=FR, 0x04=RL, 0x08=RR
-  uint8_t  ovR, ovG, ovB, ovW; // Per-door override RGBW colour
+  uint8_t  doorMask;
+  uint8_t  ovR, ovG, ovB, ovW;
 };
+
+struct PresetItem {
+  char    name[24];
+  uint8_t r1, g1, b1, w1;
+  uint8_t r2, g2, b2, w2;
+  uint8_t anim;
+};
+
+PresetItem presets[MAX_PRESETS];
+uint8_t presetCount = 0;
+uint8_t activePresetIdx = 0;
 
 SyncPacket state = {
   0xA5, 0, 0,
@@ -70,27 +77,90 @@ uint8_t broadcastAddr[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 bool wifiTunerActive = false;
 unsigned long wifiAutoCloseMs = 0;
 unsigned long lastSyncMs = 0;
+unsigned long lastSaveRequestMs = 0;
+bool pendingNvsSave = false;
 
-// Soft unlock green breath tracking (~3.4s total across cabin)
 bool unlockWaveActive = false;
 unsigned long unlockWaveStartMs = 0;
 uint8_t savedCustomAnim = 0;
+File uploadFile;
+bool uploadIsFirmware = false;
 
 // ============================================================================
-// 3. NVS PERSISTENCE & ESP-NOW BROADCAST
+// 3. PRESET TABLE LOADER (From /presets.json on LittleFS)
 // ============================================================================
-void saveState() {
+void loadDefaultPresets() {
+  presetCount = 3;
+  presets[0] = {"Warm White",  255, 140, 20,  200, 255, 110, 0,   120, 0};
+  presets[1] = {"Polar Ice",   0,   90,  255, 220, 0,   145, 255, 35,  0};
+  presets[2] = {"Ocean Drift", 0,   51,  255, 0,   0,   229, 255, 0,   3};
+}
+
+void loadPresetsFromFS() {
+  if (!LittleFS.exists("/presets.json")) {
+    loadDefaultPresets();
+    return;
+  }
+  File f = LittleFS.open("/presets.json", "r");
+  JsonDocument doc;
+  if (deserializeJson(doc, f) || !doc["presets"].is<JsonArray>()) {
+    f.close();
+    loadDefaultPresets();
+    return;
+  }
+  f.close();
+
+  presetCount = 0;
+  for (JsonObject item : doc["presets"].as<JsonArray>()) {
+    if (presetCount >= MAX_PRESETS) break;
+    strlcpy(presets[presetCount].name, item["name"] | "Preset", sizeof(presets[presetCount].name));
+    presets[presetCount].r1   = item["r1"]   | 0;
+    presets[presetCount].g1   = item["g1"]   | 0;
+    presets[presetCount].b1   = item["b1"]   | 0;
+    presets[presetCount].w1   = item["w1"]   | 255;
+    presets[presetCount].r2   = item["r2"]   | presets[presetCount].r1;
+    presets[presetCount].g2   = item["g2"]   | presets[presetCount].g1;
+    presets[presetCount].b2   = item["b2"]   | presets[presetCount].b1;
+    presets[presetCount].w2   = item["w2"]   | presets[presetCount].w1;
+    presets[presetCount].anim = item["anim"] | 0;
+    presetCount++;
+  }
+  if (presetCount == 0) loadDefaultPresets();
+  if (activePresetIdx >= presetCount) activePresetIdx = 0;
+}
+
+void applyPreset(uint8_t idx, bool scheduleSave = true) {
+  if (presetCount == 0) return;
+  activePresetIdx = idx % presetCount;
+  PresetItem &p = presets[activePresetIdx];
+  state.r1 = p.r1; state.g1 = p.g1; state.b1 = p.b1; state.w1 = p.w1;
+  state.r2 = p.r2; state.g2 = p.g2; state.b2 = p.b2; state.w2 = p.w2;
+  state.anim = p.anim;
+  savedCustomAnim = p.anim;
+  if (scheduleSave) {
+    pendingNvsSave = true;
+    lastSaveRequestMs = millis();
+  }
+}
+
+// ============================================================================
+// 4. NVS PERSISTENCE & ESP-NOW BROADCAST
+// ============================================================================
+void saveStateNow() {
   SyncPacket toSave = state;
   if (toSave.anim == 4) toSave.anim = savedCustomAnim;
   toSave.doorMask = 0x00;
 
   prefs.begin("mb-ambient", false);
   prefs.putBytes("cfg", &toSave, sizeof(SyncPacket));
+  prefs.putUChar("pIdx", activePresetIdx);
   prefs.end();
+  pendingNvsSave = false;
 }
 
 void loadState() {
   prefs.begin("mb-ambient", true);
+  activePresetIdx = prefs.getUChar("pIdx", 0);
   if (prefs.getBytesLength("cfg") == sizeof(SyncPacket)) {
     SyncPacket saved;
     prefs.getBytes("cfg", &saved, sizeof(SyncPacket));
@@ -110,12 +180,12 @@ void broadcastSync() {
 }
 
 // ============================================================================
-// 4. WI-FI TUNER, CAPTIVE PORTAL & OTA WEB SERVER
+// 5. WI-FI TUNER, UNIFIED OTA UPLOADER & JSON API
 // ============================================================================
 void startWifiTuner(unsigned long autoCloseDurationMs = 0) {
   if (!wifiTunerActive) {
     WiFi.softAP(AP_SSID);
-    dnsServer.start(53, "*", WiFi.softAPIP()); // Auto-popup on iOS/Android connect
+    dnsServer.start(53, "*", WiFi.softAPIP());
     MDNS.begin(MDNS_HOSTNAME);
     wifiTunerActive = true;
   }
@@ -135,6 +205,7 @@ void handleGetState() {
   JsonDocument doc;
   doc["mode"] = state.mode;
   doc["anim"] = (state.anim == 4) ? savedCustomAnim : state.anim;
+  doc["presetIdx"] = activePresetIdx;
   doc["r1"] = state.r1; doc["g1"] = state.g1; doc["b1"] = state.b1; doc["w1"] = state.w1;
   doc["r2"] = state.r2; doc["g2"] = state.g2; doc["b2"] = state.b2; doc["w2"] = state.w2;
   doc["masterBright"] = state.masterBright;
@@ -149,6 +220,27 @@ void handleGetState() {
   doc["doorMask"]     = state.doorMask;
   doc["ovR"] = state.ovR; doc["ovG"] = state.ovG; doc["ovB"] = state.ovB; doc["ovW"] = state.ovW;
 
+  String out;
+  serializeJson(doc, out);
+  server.send(200, "application/json", out);
+}
+
+void handleGetPresets() {
+  if (LittleFS.exists("/presets.json")) {
+    File f = LittleFS.open("/presets.json", "r");
+    server.streamFile(f, "application/json");
+    f.close();
+    return;
+  }
+  JsonDocument doc;
+  JsonArray arr = doc["presets"].to<JsonArray>();
+  for (uint8_t i = 0; i < presetCount; i++) {
+    JsonObject o = arr.add<JsonObject>();
+    o["name"] = presets[i].name;
+    o["r1"] = presets[i].r1; o["g1"] = presets[i].g1; o["b1"] = presets[i].b1; o["w1"] = presets[i].w1;
+    o["r2"] = presets[i].r2; o["g2"] = presets[i].g2; o["b2"] = presets[i].b2; o["w2"] = presets[i].w2;
+    o["anim"] = presets[i].anim;
+  }
   String out;
   serializeJson(doc, out);
   server.send(200, "application/json", out);
@@ -170,8 +262,12 @@ void handlePostState() {
     state.anim = savedCustomAnim;
   }
 
+  if (doc["presetIdx"].is<int>()) {
+    state.mode = 1;
+    applyPreset(doc["presetIdx"], false);
+  }
   if (doc["mode"].is<int>())         state.mode = doc["mode"];
-  if (doc["anim"].is<int>())         state.anim = doc["anim"];
+  if (doc["anim"].is<int>())         { state.anim = doc["anim"]; savedCustomAnim = state.anim; }
   if (doc["r1"].is<int>())           state.r1 = doc["r1"];
   if (doc["g1"].is<int>())           state.g1 = doc["g1"];
   if (doc["b1"].is<int>())           state.b1 = doc["b1"];
@@ -197,7 +293,7 @@ void handlePostState() {
 
   broadcastSync();
   if (doc["save"] | false) {
-    saveState();
+    saveStateNow();
   }
   handleGetState();
 }
@@ -208,55 +304,67 @@ void serveIndex() {
     server.streamFile(f, "text/html");
     f.close();
   } else {
+    // Fallback unified uploader if index.html hasn't been uploaded yet
     server.send(200, "text/html",
-      "<body style='font-family:sans-serif;background:#111;color:#fff;padding:2rem'>"
-      "<h3>No index.html uploaded yet.</h3><a href='/upload' style='color:#4ade80'>Go to OTA Uploader</a></body>");
+      "<!DOCTYPE html><html><body style='font-family:sans-serif;background:#111;color:#fff;padding:2rem'>"
+      "<h2>MB Ambient — Setup & Updates</h2>"
+      "<p>Upload <b>index.html</b> (UI), <b>presets.json</b> (Colour Table), or <b>master.ino.bin</b> (Firmware):</p>"
+      "<form method='POST' action='/update' enctype='multipart/form-data'>"
+      "<input type='file' name='update' accept='.html,.json,.bin' required><br><br>"
+      "<button type='submit' style='padding:10px 20px'>Upload File</button>"
+      "</form></body></html>");
   }
 }
 
 void setupWebServer() {
   server.on("/", HTTP_GET, serveIndex);
-  server.onNotFound(serveIndex); // Captive portal redirect for iOS/Android
-
-  server.on("/upload", HTTP_GET, []() {
-    server.send(200, "text/html",
-      "<!DOCTYPE html><html><body style='font-family:sans-serif;background:#111;color:#fff;padding:2rem'>"
-      "<h2>MB Ambient — OTA Update</h2>"
-      "<p>Upload <b>index.html</b> (UI) or <b>master.ino.bin</b> (Firmware):</p>"
-      "<form method='POST' action='/update' enctype='multipart/form-data'>"
-      "<input type='file' name='update' accept='.html,.bin' required><br><br>"
-      "<button type='submit' style='padding:10px 20px;font-size:1rem'>Upload & Reboot</button>"
-      "</form></body></html>");
-  });
+  server.onNotFound(serveIndex);
 
   server.on("/api/state", HTTP_GET, handleGetState);
   server.on("/api/state", HTTP_POST, handlePostState);
+  server.on("/api/presets", HTTP_GET, handleGetPresets);
+
   server.on("/api/wifi-close", HTTP_POST, []() {
-    saveState();
+    saveStateNow();
     server.send(200, "application/json", "{\"ok\":true}");
     delay(150);
     stopWifiTuner();
   });
 
+  // Unified OTA endpoint: handles .bin (firmware), .html (UI), and .json (colour table)
   server.on("/update", HTTP_POST, []() {
-    bool ok = !Update.hasError();
-    if (ok) {
-      prefs.begin("mb-ambient", false);
-      prefs.putBool("otaGrace", true);
-      prefs.end();
+    if (uploadIsFirmware) {
+      bool ok = !Update.hasError();
+      if (ok) {
+        prefs.begin("mb-ambient", false);
+        prefs.putBool("otaGrace", true);
+        prefs.end();
+      }
+      server.send(200, "application/json", ok ? "{\"ok\":true,\"reboot\":true}" : "{\"ok\":false}");
+      delay(250);
+      ESP.restart();
+    } else {
+      loadPresetsFromFS(); // Immediately reload presets.json if updated
+      server.send(200, "application/json", "{\"ok\":true,\"reboot\":false}");
     }
-    server.send(200, "text/plain", ok ? "Upload OK - Rebooting..." : "Upload FAILED");
-    delay(250);
-    ESP.restart();
   }, []() {
     HTTPUpload &upload = server.upload();
     if (upload.status == UPLOAD_FILE_START) {
-      int cmd = upload.filename.endsWith(".bin") ? U_FLASH : U_SPIFFS;
-      Update.begin(UPDATE_SIZE_UNKNOWN, cmd);
+      String fname = upload.filename;
+      if (fname.endsWith(".bin")) {
+        uploadIsFirmware = true;
+        Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH);
+      } else {
+        uploadIsFirmware = false;
+        String path = fname.endsWith(".json") ? "/presets.json" : "/index.html";
+        uploadFile = LittleFS.open(path, "w");
+      }
     } else if (upload.status == UPLOAD_FILE_WRITE) {
-      Update.write(upload.buf, upload.currentSize);
+      if (uploadIsFirmware) Update.write(upload.buf, upload.currentSize);
+      else if (uploadFile)  uploadFile.write(upload.buf, upload.currentSize);
     } else if (upload.status == UPLOAD_FILE_END) {
-      Update.end(true);
+      if (uploadIsFirmware) Update.end(true);
+      else if (uploadFile)  uploadFile.close();
     }
   });
 
@@ -264,7 +372,7 @@ void setupWebServer() {
 }
 
 // ============================================================================
-// 5. OEM PWM SAMPLER & DIRECTIONAL 6-STEP SCROLL TRIGGER
+// 6. OEM PWM SAMPLER, STEALTH TRIGGER & PHONE-FREE PRESET CYCLING
 // ============================================================================
 float readPwmDuty(uint8_t pin) {
   const uint32_t windowUs = 20000;
@@ -280,10 +388,7 @@ float readPwmDuty(uint8_t pin) {
   return constrain((avgMv - 150.0f) / 2850.0f, 0.0f, 1.0f);
 }
 
-// Ring order: 1 = Solar (Amber) -> 2 = Polar (Blue) -> 3 = Neutral (White) -> 1
-// 6 steps forward within 5s  -> Custom RGBW + Soft Green Breath Wave + Web UI ON
-// 6 steps backward within 5s -> Stealth OEM Mode + Web UI OFF
-void checkDirectionalScrollTrigger(uint8_t oemColourCode) {
+void handleComandWheel(uint8_t oemColourCode) {
   static uint8_t stableCode = 0;
   static uint8_t candidateCode = 0;
   static unsigned long candidateSinceMs = 0;
@@ -323,29 +428,42 @@ void checkDirectionalScrollTrigger(uint8_t oemColourCode) {
       stepCount += dir;
     }
 
-    // 6 STEPS FORWARD -> Activate Custom Mode + Soft Green Breath Wave + Web UI
-    if (stepCount >= 6) {
-      stepCount = 0;
-      savedCustomAnim = (state.anim == 4) ? 0 : state.anim;
-      state.mode = 1;
-      state.anim = 4;
-      unlockWaveActive = true;
-      unlockWaveStartMs = now;
+    // A. IN STEALTH OEM MODE (mode == 0):
+    //    6 rapid steps forward within 5s unlocks Custom Mode + Soft Green Wave + Web UI
+    if (state.mode == 0) {
+      if (stepCount >= 6) {
+        stepCount = 0;
+        savedCustomAnim = (state.anim == 4) ? 0 : state.anim;
+        state.mode = 1;
+        state.anim = 4;
+        unlockWaveActive = true;
+        unlockWaveStartMs = now;
 
-      startWifiTuner();
-      saveState();
-      broadcastSync();
+        startWifiTuner();
+        saveStateNow();
+        broadcastSync();
+      }
     }
-    // 6 STEPS BACKWARD -> Return to Stealth OEM Mode + Deactivate Web UI
-    else if (stepCount <= -6) {
-      stepCount = 0;
-      unlockWaveActive = false;
-      state.mode = 0;
-      state.anim = savedCustomAnim;
+    // B. IN CUSTOM MODE (mode == 1):
+    //    - 6 rapid steps backward within 5s -> Return to Stealth OEM Mode + close Wi-Fi
+    //    - Every single forward/backward click -> Cycle through presets.json without a phone!
+    else {
+      if (stepCount <= -6) {
+        stepCount = 0;
+        unlockWaveActive = false;
+        state.mode = 0;
+        state.anim = savedCustomAnim;
 
-      stopWifiTuner();
-      saveState();
-      broadcastSync();
+        stopWifiTuner();
+        saveStateNow();
+        broadcastSync();
+      } else if (!unlockWaveActive && presetCount > 0) {
+        uint8_t nextIdx = (dir > 0)
+          ? (activePresetIdx + 1) % presetCount
+          : (activePresetIdx + presetCount - 1) % presetCount;
+        applyPreset(nextIdx, true);
+        broadcastSync();
+      }
     }
   }
 }
@@ -355,7 +473,8 @@ void setup() {
   analogSetAttenuation(ADC_11db);
 
   LittleFS.begin(true);
-  loadState(); // Starts up in previous saved state (Stealth OEM or Custom RGBW)
+  loadPresetsFromFS();
+  loadState();
   savedCustomAnim = state.anim;
 
   strip.begin();
@@ -395,7 +514,12 @@ void loop() {
     }
   }
 
-  // End the ~3.4s soft green breath wave and resume previous custom state
+  // Debounced NVS save (2.5s after user stops scrolling presets on COMAND wheel)
+  if (pendingNvsSave && (millis() - lastSaveRequestMs >= 2500)) {
+    saveStateNow();
+  }
+
+  // End ~3.4s soft green breath wave and resume previous custom state
   if (unlockWaveActive && (millis() - unlockWaveStartMs >= 3400)) {
     unlockWaveActive = false;
     state.anim = savedCustomAnim;
@@ -412,7 +536,7 @@ void loop() {
     else if (amberDuty >= blueDuty) oemCode = 1;
     else oemCode = 2;
   }
-  checkDirectionalScrollTrigger(oemCode);
+  handleComandWheel(oemCode);
 
   if (millis() - lastSyncMs >= 500) {
     broadcastSync();
