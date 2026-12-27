@@ -1,5 +1,5 @@
-# W205 OEM+ Multi-Zone Ambient Lighting Controller
-
+# Mercedes Multi-Zone Ambient Lighting Controller
+Designed and tested using the following platforms **Mercedes W205 (pre-facelift), iOS**
 > **Status: Work in progress** — Colours, interface, enclosure design, and CAN-bus features are still being refined[cite: 2, 3, 6].
 
 A DIY **ESP32-C3 + SK6812 (NeoPixel)** upgrade for pre-facelift **Mercedes-Benz C-Class (W205, 2014–2018)** cars equipped with the factory 3-colour ambient lighting (*Solar Amber, Polar Ice Blue, Neutral White*)[cite: 2, 3, 4, 5]. It taps the existing 3-pin ambient harnesses for a layered OEM+ look without door-boot rewiring, keeping CAN-bus reactions as an optional advanced add-on[cite: 2, 3, 4].
