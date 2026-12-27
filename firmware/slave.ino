@@ -1,1 +1,214 @@
+#include <WiFi.h>
+#include <esp_now.h>
+#include <Adafruit_NeoPixel.h>
 
+// ============================================================================
+// 1. SELECT THIS DOOR POSITION BEFORE FLASHING
+//    Options: DOOR_FL (Front Left), DOOR_FR (Front Right),
+//             DOOR_RL (Rear Left),  DOOR_RR (Rear Right)
+// ============================================================================
+enum DoorPosition : uint8_t {
+  DOOR_FL = 0,
+  DOOR_FR = 1,
+  DOOR_RL = 2,
+  DOOR_RR = 3
+};
+
+#define THIS_DOOR       DOOR_FL
+
+// ============================================================================
+// 2. DOOR LED LAYOUT (SK6812 RGBW)
+// ============================================================================
+#define LED_PIN         4
+#define PIN_BLUE_SENSE  2
+#define PIN_AMBER_SENSE 3
+
+#define ZONE1_COUNT     1   // Upper door trim light guide pixel(s)
+#define ZONE2_COUNT     2   // Handle recess + lower pocket pixel(s)
+#define TOTAL_LEDS      (ZONE1_COUNT + ZONE2_COUNT)
+
+Adafruit_NeoPixel strip(TOTAL_LEDS, LED_PIN, NEO_GRBW + NEO_KHZ800);
+
+// ============================================================================
+// 3. SHARED ESP-NOW SYNC PACKET (Must match master.ino exactly)
+// ============================================================================
+struct __attribute__((packed)) SyncPacket {
+  uint8_t  magic;         // 0xA5 validation byte
+  uint8_t  mode;          // 0 = OEM Follow, 1 = Custom RGBW
+  uint8_t  anim;          // 0 = Static, 1 = Welcome, 2 = Wave, 3 = Drift
+  uint8_t  r1, g1, b1, w1;
+  uint8_t  r2, g2, b2, w2;
+  uint8_t  masterBright;  // 0..255 overall brightness
+  uint8_t  dashLvl;       // 0..100 %
+  uint8_t  waterfallLvl;  // 0..100 %
+  uint8_t  frontDoorLvl;  // 0..100 %
+  uint8_t  rearDoorLvl;   // 0..100 %
+  uint8_t  handlePct;     // 0..100 % relative to door level
+  uint8_t  waveSpeed;     // 1..100
+  uint8_t  waveDepth;     // 0..100 %
+  uint8_t  phaseStep;     // 0..255 front-to-rear offset
+};
+
+volatile SyncPacket currentState = {
+  0xA5, 0, 0,
+  0, 0, 0, 255,
+  0, 90, 255, 180,
+  200, 100, 100, 100, 100, 75,
+  30, 40, 64
+};
+
+volatile unsigned long lastPacketMs = 0;
+unsigned long bootMs = 0;
+
+// ============================================================================
+// 4. ESP-NOW RECEIVE CALLBACK (Supports ESP32 Core 2.x and 3.x)
+// ============================================================================
+#if ESP_IDF_VERSION_MAJOR >= 5
+void onDataRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
+#else
+void onDataRecv(const uint8_t *mac, const uint8_t *data, int len) {
+#endif
+  if (len == sizeof(SyncPacket) && data[0] == 0xA5) {
+    memcpy((void *)&currentState, data, sizeof(SyncPacket));
+    lastPacketMs = millis();
+  }
+}
+
+// ============================================================================
+// 5. OEM PWM DUTY CYCLE SAMPLER (Works with or without RC smoothing caps)
+// ============================================================================
+float readPwmDuty(uint8_t pin) {
+  const uint32_t windowUs = 20000; // 20 ms covers multiple OEM PWM cycles
+  uint32_t start = micros();
+  uint32_t sumMv = 0;
+  uint32_t samples = 0;
+
+  while (micros() - start < windowUs) {
+    sumMv += analogReadMilliVolts(pin);
+    samples++;
+  }
+  if (samples == 0) return 0.0f;
+
+  float avgMv = (float)sumMv / samples;
+  // 10k / 3.3k divider: 12V..14V -> ~2980mV..3300mV; noise floor < 150mV
+  if (avgMv < 150.0f) return 0.0f;
+  float duty = (avgMv - 150.0f) / 2850.0f;
+  return constrain(duty, 0.0f, 1.0f);
+}
+
+void computeOemRgbw(float blueDuty, float amberDuty, uint8_t &r, uint8_t &g, uint8_t &b, uint8_t &w) {
+  float peak = max(blueDuty, amberDuty);
+  if (peak < 0.03f) {
+    r = g = b = w = 0;
+    return;
+  }
+
+  // Both active -> Neutral White; Amber only -> Solar Amber; Blue only -> Polar Ice Blue
+  if (blueDuty > 0.08f && amberDuty > 0.08f) {
+    r = 0;
+    g = 0;
+    b = (uint8_t)(25.0f * peak);
+    w = (uint8_t)(255.0f * peak);
+  } else if (amberDuty >= blueDuty) {
+    r = (uint8_t)(255.0f * peak);
+    g = (uint8_t)(85.0f * peak);
+    b = 0;
+    w = (uint8_t)(15.0f * peak);
+  } else {
+    r = 0;
+    g = (uint8_t)(135.0f * peak);
+    b = (uint8_t)(255.0f * peak);
+    w = (uint8_t)(55.0f * peak);
+  }
+}
+
+void setup() {
+  analogReadResolution(12);
+  analogSetAttenuation(ADC_11db);
+
+  strip.begin();
+  strip.clear();
+  strip.show();
+
+  WiFi.mode(WIFI_STA);
+  WiFi.disconnect();
+
+  if (esp_now_init() == ESP_OK) {
+    esp_now_register_recv_cb(onDataRecv);
+  }
+  bootMs = millis();
+}
+
+void loop() {
+  SyncPacket cfg;
+  noInterrupts();
+  memcpy(&cfg, (const void *)&currentState, sizeof(SyncPacket));
+  interrupts();
+
+  float blueDuty  = readPwmDuty(PIN_BLUE_SENSE);
+  float amberDuty = readPwmDuty(PIN_AMBER_SENSE);
+  float oemDimmer = max(blueDuty, amberDuty);
+
+  // Shut LEDs off cleanly if factory door module cuts ambient power
+  if (oemDimmer < 0.03f) {
+    strip.clear();
+    strip.show();
+    delay(25);
+    return;
+  }
+
+  uint8_t r = 0, g = 0, b = 0, w = 0;
+  bool isFront = (THIS_DOOR == DOOR_FL || THIS_DOOR == DOOR_FR);
+  float doorScale = (isFront ? cfg.frontDoorLvl : cfg.rearDoorLvl) / 100.0f;
+
+  // Fallback to OEM Follow if mode == 0 or master hasn't synced in 10s
+  if (cfg.mode == 0 || (millis() - lastPacketMs > 10000 && lastPacketMs != 0)) {
+    computeOemRgbw(blueDuty, amberDuty, r, g, b, w);
+    doorScale = 1.0f;
+  } else {
+    float mix = 0.0f;
+    float waveMod = 1.0f;
+    uint32_t now = millis();
+
+    if (cfg.anim == 1) { // Welcome Cascade
+      float elapsed = (now - bootMs) / 1000.0f;
+      float delaySec = isFront ? 0.0f : 0.35f;
+      float ramp = constrain((elapsed - delaySec) / 1.2f, 0.0f, 1.0f);
+      waveMod = ramp;
+    } else if (cfg.anim == 2) { // Front-to-Back Wave
+      float phase = isFront ? 0.0f : (cfg.phaseStep / 255.0f) * TWO_PI;
+      float freq = 0.2f + (cfg.waveSpeed / 100.0f) * 2.5f;
+      float s = 0.5f * (1.0f + sinf((now / 1000.0f) * freq * TWO_PI - phase));
+      float depth = cfg.waveDepth / 100.0f;
+      waveMod = 1.0f - depth * (1.0f - s);
+    } else if (cfg.anim == 3) { // Two-Tone Spatial Drift
+      float phase = isFront ? 0.0f : PI * 0.5f;
+      mix = 0.5f * (1.0f + sinf((now / 4000.0f) * TWO_PI + phase));
+    }
+
+    float scale = (cfg.masterBright / 255.0f) * doorScale * waveMod * oemDimmer;
+    r = (uint8_t)constrain(((1.0f - mix) * cfg.r1 + mix * cfg.r2) * scale, 0, 255);
+    g = (uint8_t)constrain(((1.0f - mix) * cfg.g1 + mix * cfg.g2) * scale, 0, 255);
+    b = (uint8_t)constrain(((1.0f - mix) * cfg.b1 + mix * cfg.b2) * scale, 0, 255);
+    w = (uint8_t)constrain(((1.0f - mix) * cfg.w1 + mix * cfg.w2) * scale, 0, 255);
+  }
+
+  // Zone 1: Upper Door Trim Light Guide
+  for (int i = 0; i < ZONE1_COUNT; i++) {
+    strip.setPixelColor(i, strip.Color(r, g, b, w));
+  }
+
+  // Zone 2: Handle Recess & Map Pocket (scaled by handlePct)
+  float z2 = cfg.handlePct / 100.0f;
+  for (int i = ZONE1_COUNT; i < TOTAL_LEDS; i++) {
+    strip.setPixelColor(i, strip.Color(
+      (uint8_t)(r * z2),
+      (uint8_t)(g * z2),
+      (uint8_t)(b * z2),
+      (uint8_t)(w * z2)
+    ));
+  }
+
+  strip.show();
+  delay(16); // ~60 FPS
+}
