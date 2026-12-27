@@ -49,6 +49,7 @@ You do not need automotive software experience for the core build—just basic s
 ## Repository Structure
 * `README.md` — Project overview, shopping list, architecture summary, and builder notes.
 * `INSTALL.md` — Step-by-step build, trim fitment, and post-install checks.
+* `Index.html` - Web UI to edit settings - viewable on devices connected to the `MB Ambient` WiFi network
 * `LIGHTMODES.md` — RGBW colour tables, zones, and animation settings.
 * `ADVANCED_SETUP.md` — Optional `CAN B` tap and ID-sniffing workflow for door-open and drive-mode reactions.
 * `firmware/` — `master/master.ino`, `slaves.ino`, and `master/presets.json`.
