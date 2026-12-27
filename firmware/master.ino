@@ -1,30 +1,29 @@
 #include <WiFi.h>
 #include <esp_now.h>
 #include <WebServer.h>
+#include <DNSServer.h>
+#include <ESPmDNS.h>
 #include <LittleFS.h>
 #include <Update.h>
 #include <Preferences.h>
 #include <ArduinoJson.h>
-#include <BLEDevice.h>
-#include <BLEServer.h>
-#include <BLEUtils.h>
 #include <Adafruit_NeoPixel.h>
 
 // ============================================================================
-// 1. HARDWARE & LED CONFIG
+// 1. HARDWARE, NETWORK & LED CONFIG
 // ============================================================================
 #define LED_PIN           4
 #define PIN_BLUE_SENSE    2
 #define PIN_AMBER_SENSE   3
 
+#define AP_SSID           "MB Ambient"
+#define MDNS_HOSTNAME     "mb-ambient"   // Accessible at http://mb-ambient.local or http://192.168.4.1
+
 #define WATERFALL_LEDS    2   // Indices 0..1: Left/Right waterfall light pipes
 #define CONSOLE_LEDS      2   // Indices 2..3: Cupholder / centre cubby
 #define TOTAL_LEDS        (WATERFALL_LEDS + CONSOLE_LEDS)
 
-#define SERVICE_UUID      "4fafc201-1fb5-459e-8fcc-c5c9c331914b"
-#define CHAR_UUID         "beb5483e-36e1-4688-b7f5-ea07361b26a8"
-
-// Door bitmasks for doorMask (also usable later by CAN B door-open handlers)
+// Door bitmasks for doorMask (usable by CAN B door-open handlers)
 #define MASK_DOOR_FL      0x01
 #define MASK_DOOR_FR      0x02
 #define MASK_DOOR_RL      0x04
@@ -32,6 +31,7 @@
 
 Adafruit_NeoPixel strip(TOTAL_LEDS, LED_PIN, NEO_GRBW + NEO_KHZ800);
 WebServer server(80);
+DNSServer dnsServer;
 Preferences prefs;
 
 // ============================================================================
@@ -82,7 +82,7 @@ uint8_t savedCustomAnim = 0;
 void saveState() {
   SyncPacket toSave = state;
   if (toSave.anim == 4) toSave.anim = savedCustomAnim;
-  toSave.doorMask = 0x00; // Never persist transient door-open overrides to flash
+  toSave.doorMask = 0x00;
 
   prefs.begin("mb-ambient", false);
   prefs.putBytes("cfg", &toSave, sizeof(SyncPacket));
@@ -110,39 +110,13 @@ void broadcastSync() {
 }
 
 // ============================================================================
-// 4. BLE CALLBACK (Accepts "R,G,B,W" or legacy "R,G,B")
-// ============================================================================
-class ColorBleCallback : public BLECharacteristicCallbacks {
-  void onWrite(BLECharacteristic *pChar) override {
-    String val = pChar->getValue().c_str();
-    int r = 0, g = 0, b = 0, w = -1;
-    int parsed = sscanf(val.c_str(), "%d,%d,%d,%d", &r, &g, &b, &w);
-    if (parsed >= 3) {
-      state.r1 = constrain(r, 0, 255);
-      state.g1 = constrain(g, 0, 255);
-      state.b1 = constrain(b, 0, 255);
-      if (parsed == 4) {
-        state.w1 = constrain(w, 0, 255);
-      } else {
-        uint8_t minVal = min(state.r1, min(state.g1, state.b1));
-        state.w1 = minVal;
-        state.r1 -= minVal;
-        state.g1 -= minVal;
-        state.b1 -= minVal;
-      }
-      state.mode = 1;
-      broadcastSync();
-      saveState();
-    }
-  }
-};
-
-// ============================================================================
-// 5. WI-FI TUNER & OTA WEB SERVER (192.168.4.1)
+// 4. WI-FI TUNER, CAPTIVE PORTAL & OTA WEB SERVER
 // ============================================================================
 void startWifiTuner(unsigned long autoCloseDurationMs = 0) {
   if (!wifiTunerActive) {
-    WiFi.softAP("W205-Ambient-Tuner");
+    WiFi.softAP(AP_SSID);
+    dnsServer.start(53, "*", WiFi.softAPIP()); // Auto-popup on iOS/Android connect
+    MDNS.begin(MDNS_HOSTNAME);
     wifiTunerActive = true;
   }
   wifiAutoCloseMs = (autoCloseDurationMs > 0) ? (millis() + autoCloseDurationMs) : 0;
@@ -150,6 +124,8 @@ void startWifiTuner(unsigned long autoCloseDurationMs = 0) {
 
 void stopWifiTuner() {
   if (!wifiTunerActive) return;
+  dnsServer.stop();
+  MDNS.end();
   WiFi.softAPdisconnect(true);
   wifiTunerActive = false;
   wifiAutoCloseMs = 0;
@@ -226,23 +202,26 @@ void handlePostState() {
   handleGetState();
 }
 
+void serveIndex() {
+  if (LittleFS.exists("/index.html")) {
+    File f = LittleFS.open("/index.html", "r");
+    server.streamFile(f, "text/html");
+    f.close();
+  } else {
+    server.send(200, "text/html",
+      "<body style='font-family:sans-serif;background:#111;color:#fff;padding:2rem'>"
+      "<h3>No index.html uploaded yet.</h3><a href='/upload' style='color:#4ade80'>Go to OTA Uploader</a></body>");
+  }
+}
+
 void setupWebServer() {
-  server.on("/", HTTP_GET, []() {
-    if (LittleFS.exists("/index.html")) {
-      File f = LittleFS.open("/index.html", "r");
-      server.streamFile(f, "text/html");
-      f.close();
-    } else {
-      server.send(200, "text/html",
-        "<body style='font-family:sans-serif;background:#111;color:#fff;padding:2rem'>"
-        "<h3>No index.html uploaded yet.</h3><a href='/upload' style='color:#4ade80'>Go to OTA Uploader</a></body>");
-    }
-  });
+  server.on("/", HTTP_GET, serveIndex);
+  server.onNotFound(serveIndex); // Captive portal redirect for iOS/Android
 
   server.on("/upload", HTTP_GET, []() {
     server.send(200, "text/html",
       "<!DOCTYPE html><html><body style='font-family:sans-serif;background:#111;color:#fff;padding:2rem'>"
-      "<h2>W205 Ambient — OTA Update</h2>"
+      "<h2>MB Ambient — OTA Update</h2>"
       "<p>Upload <b>index.html</b> (UI) or <b>master.ino.bin</b> (Firmware):</p>"
       "<form method='POST' action='/update' enctype='multipart/form-data'>"
       "<input type='file' name='update' accept='.html,.bin' required><br><br>"
@@ -285,7 +264,7 @@ void setupWebServer() {
 }
 
 // ============================================================================
-// 6. OEM PWM SAMPLER & DIRECTIONAL 6-STEP SCROLL TRIGGER
+// 5. OEM PWM SAMPLER & DIRECTIONAL 6-STEP SCROLL TRIGGER
 // ============================================================================
 float readPwmDuty(uint8_t pin) {
   const uint32_t windowUs = 20000;
@@ -392,17 +371,6 @@ void setup() {
     esp_now_add_peer(&peer);
   }
 
-  BLEDevice::init("MB-Ambient-BLE");
-  BLEServer *pServer = BLEDevice::createServer();
-  BLEService *pService = pServer->createService(SERVICE_UUID);
-  BLECharacteristic *pChar = pService->createCharacteristic(
-    CHAR_UUID,
-    BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR
-  );
-  pChar->setCallbacks(new ColorBleCallback());
-  pService->start();
-  BLEDevice::getAdvertising()->start();
-
   setupWebServer();
 
   prefs.begin("mb-ambient", false);
@@ -420,6 +388,7 @@ void setup() {
 
 void loop() {
   if (wifiTunerActive) {
+    dnsServer.processNextRequest();
     server.handleClient();
     if (wifiAutoCloseMs > 0 && millis() > wifiAutoCloseMs) {
       stopWifiTuner();
