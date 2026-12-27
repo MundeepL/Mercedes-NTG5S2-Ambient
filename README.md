@@ -51,8 +51,8 @@ You do not need automotive software experience for the core build—just basic s
 * `INSTALL.md` — Step-by-step build, trim fitment, and post-install checks.
 * `LIGHTMODES.md` — RGBW colour tables, zones, and animation settings.
 * `ADVANCED_SETUP.md` — Optional `CAN B` tap and ID-sniffing workflow for door-open and drive-mode reactions.
-* `firmware/` — `master.ino`, `slaves.ino`, and `presets.json`.
-* `hardware/` — KiCad schematic (`mb-ambient-node.kicad_sch`), perf-board layout, and 3D-printable enclosures/couplers *(WIP)*.
+* `firmware/` — `master/master.ino`, `slaves.ino`, and `master/presets.json`.
+* `hardware/` — KiCad schematic, perf-board layout, and 3D-printable enclosures/couplers *(WIP)*.
 
 ## Builder Notes & Known WIP Items
 * Finalise `index.html` single-page tuner and unified `/update` drawer (`presets.json`, `index.html`, `master.ino.bin`).
