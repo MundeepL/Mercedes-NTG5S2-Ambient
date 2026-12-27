@@ -1,13 +1,25 @@
 # Installation & Post-Install Checks
 
-## 1. Prep & Wire the 5 Nodes
-- Set each buck converter to **`5.00V`** with a multimeter and lock the screw before connecting boards or LEDs[cite: 2, 4, 5].
-- Wire the 3-pin ambient tap (`Blue +12V PWM`, `Amber +12V PWM`, `GND`) through the diodes, dividers, and `5V` rail as shown in the circuit notes[cite: 2, 4, 5].
-- Chain LEDs in order: Door Slaves (`0` contour → `1` handle bowl); Master (`0–1` waterfall → remaining under-dash pixels)[cite: 2, 4, 5].
-- Insulate each node in heatshrink and Tesa fleece tape, and seat LEDs flat against the factory acrylic pipes[cite: 2, 4, 5].
+This guide covers the plug-and-play build (5× ESP32-C3 nodes tapping the factory 3-pin ambient plugs) and the checks to run once everything is fitted. For optional `CAN B` wiring and ID capture, see [Advanced CAN-Bus Add-On](ADVANCED_CAN.md).
 
-## 2. Post-Install Checks (What Users Actually Test)
-1. **Factory fallback:** Turn on COMAND lighting and confirm Solar/Polar/Neutral colours and dimming respond normally[cite: 2, 3, 5].
-2. **Multi-zone sync:** Switch to custom mode and verify the dash, waterfall, and all four doors update together[cite: 2, 3, 5].
-3. **Phone/Web tuning:** Send an `R,G,B` BLE update (confirming audio keeps playing), or open the Wi-Fi tuner (`192.168.4.1`) after the 5-flip trigger and click **Save & Close Wi-Fi**[cite: 2, 3].
-4. **Optional CAN checks (only if installed):** Confirm door-ajar highlights, Reverse dimming, and COMAND button switching[cite: 2, 3, 5].
+## 1. Pre-Calibrate the Buck Converters
+1. Connect each buck converter (`Mini-360` / `MP1584EN`) to a 12 V bench supply.
+2. Adjust the brass potentiometer until a multimeter across `OUT+` and `OUT-` reads **`5.00 V`**.
+3. Lock the screw with a drop of nail varnish or hot glue so vibration cannot shift it.
+
+## 2. Wire the 5 Identical Power & Sense Nodes
+Build **1× centre console master** and **4× door slaves** (`DOOR_INDEX`: `0` = FL, `1` = FR, `2` = RL, `3` = RR):
+
+```text
+OEM 3-Pin Ambient Plug
+ ├── Pin 1 (Blue +12V PWM) ──┬──|>|──(1N5819)──┐
+ │                           └──[10 kΩ]──┬──[3.3 kΩ]── GND  (Midpoint -> ESP32-C3 GPIO 2)
+ │                                       │
+ ├── Pin 2 (Amber +12V PWM) ─┬──|>|──(1N5819)──┼──> [Buck IN+] ──> [Buck 5V OUT+] ──┬──> ESP32 5V
+ │                           └──[10 kΩ]──┬──[3.3 kΩ]── GND  (Midpoint -> GPIO 3)      ├──> Cap (+)
+ │                                                                                   └──> LEDs 5V
+ └── Pin 3 (Brown Ground) ──────────────────────────> [Buck IN-] ──> [Buck GND OUT] ──┬──> ESP32 GND
+                                                                                      ├──> Cap (- stripe)
+                                                                                      └──> LEDs GND
+
+ESP32-C3 GPIO 4 ──[330 Ω Resistor]──> NeoPixel DIN
