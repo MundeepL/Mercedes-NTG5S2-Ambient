@@ -11,15 +11,16 @@ This guide walks through bench-preparing, wiring, and testing the five ESP32-C3 
 Prepare **1× console master** (`master.ino`) and **4× door modules** (`slaves.ino`). On each door board, uncomment a single `#define` flag (`DOOR_FL`, `DOOR_FR`, `DOOR_RL`, or `DOOR_RR`) before flashing on the bench so the door trims never need reopening later.
 
 ```text
-Factory 3-Pin Plug
- ├─ Blue (+12V PWM) ──┬──|>|──(1N5819)──┐
- │                    └──[10 kΩ]─┬─[3.3 kΩ]─ GND (to GPIO 2)
- │                               │
- ├─ Amber (+12V PWM) ─┬──|>|──(1N5819)──┼─[100µF 25V]─> [Buck IN+] ─> [5.00V OUT+] ─┬─> ESP32 5V
- │                    └──[10 kΩ]─┬─[3.3 kΩ]─ GND (to GPIO 3)                        ├─> [470µF 10V +]
- │                                                                                  └─> SK6812 +5V
- └─ Brown (GND) ──────────────────────────────────────> [Buck IN-] ─> [GND OUT] ────┬─> ESP32 GND
-                                                                                    ├─> [470µF -]
-                                                                                    └─> SK6812 GND
+Factory 3-Pin Plug (Brown = GND, Blue & Yellow = +12 V PWM)
+ ├─ Blue   (+12 V PWM) ──┬──[15 kΩ]──┬──[3.3 kΩ]── GND  (to GPIO 2)
+ │                       └──|>| (1N5819) ──┐
+ │                                         ├──[100 µF 25 V+]──> Buck IN+
+ ├─ Yellow (+12 V PWM) ──┬──[15 kΩ]──┬──[3.3 kΩ]── GND  (to GPIO 3)
+ │                       └──|>| (1N5819) ──┘
+ └─ Brown  (GND) ────────────────────────────────────────────> Buck IN-
+
+Buck OUT (5.00 V) ──┬──[470 µF 16 V+]──> ESP32 5V (unplug 5V before USB flash)
+                    └──> SK6812 +5V
+Buck GND ───────────┴──> ESP32 GND & SK6812 GND
 
 ESP32 GPIO 4 ──[330 Ω]──> SK6812 Data In
