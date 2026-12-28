@@ -20,36 +20,36 @@ Also aimed at similar NTG 5.0–5.2 Mercedes models using the 3-wire analog PWM 
 You do not need automotive software experience for the core build—just basic soldering, multimeter checks, USB flashing, and care when removing trim clips.
 
 ### Tools & Fabrication
-* Soldering iron, solder, multimeter, wire strippers, heatshrink tubing, plastic trim removal tools, Arduino IDE, USB-C data cable, and a 3D printer (PETG or ASA filament recommended for  heat resistance and longevity).
+* Soldering iron, solder, multimeter, wire strippers, heatshrink tubing, plastic trim removal tools, Arduino IDE, USB-C data cable, and a 3D printer (PETG or ASA filament recommended for heat resistance and longevity).
 
 ### Parts & Bill of Materials (5-Node Build + Spares)
 | Qty | Component | Exact Spec to Order | Purpose |
 | :--- | :--- | :--- | :--- |
 | **6×** | **ESP32-C3 SuperMini** | USB-C, 4 MB Flash, single-sided SMD layout | 1× Centre Console Master + 4× Door Slaves + 1× Spare |
-| **1×** | **SK6812 RGBW LED Strip** | 1 m or 2 m, **Natural White (4000K–4500K)**, `GRBW`, 800 kHz, 144 LEDs/m (or 60 LEDs/m), IP30 non-waterproof, black PCB | Cut out individual LEDs for use in light guides + short strips for footwells/cubby if you choose (should have plenty left over)|
-| **6×** | **DC-DC Buck Converter** | **Mini-360** (`17 × 11 mm`) or **MP1584EN**, pre-calibrated to `5.00 V` | Drops 12 V–14.4 V car power to regulated `5.00 V` |
-| **10×** | **Schottky Diodes** | `1N5819` (2 per node) | Power OR-ing from factory Blue & Amber PWM lines |
-| **1×** | **Resistors (1/4 W)** | 10× `10 kΩ`, 10× `3.3 kΩ`, 5× `330 Ω` | `GPIO 2`/`3` voltage dividers & `GPIO 4` data protection |
-| **1×** | **Electrolytic Capacitors** | 5× `100 µF` (25 V/35 V) + 5× `470 µF` (10 V/16 V) | Input PWM smoothing before buck + `5 V` output rail smoothing |
-| **1×** | **Perf-Board & Headers** | 5× `5 × 7 cm` double-sided perf-board + `2.54 mm` female pin headers | Socketed carrier boards (snapped to `18 × 12` holes per node) |
+| **1×** | **SK6812 RGBW LED Strip** | `1 m`–`2 m`, **Natural White (4000 K–4500 K)**, `GRBW`, 800 kHz, `60 LEDs/m` (easier to cut/power than `144/m`), IP30 non-waterproof, black PCB | Cut out individual LEDs for use in light guides + short strips for footwells/cubby if you choose |
+| **6×** | **DC-DC Buck Converter** | **Mini-360** (`17 × 11 mm`) or **MP1584EN**, bench-calibrated to `5.00 V` | Drops `12 V–14.4 V` car power to regulated `5.00 V` |
+| **12–15×** | **Schottky Diodes** | `1N5819` (through-hole) | Power OR-ing on Blue & Yellow `+12 V` PWM lines (2×/node + spares) |
+| **1/4 W Resistors** | **Divider & Data Pack** | `15× 15 kΩ`, `15× 3.3 kΩ`, `10× 330 Ω` | Safer `GPIO 2/3` voltage dividers (`~2.6 V` at `14.4 V`) + `GPIO 4` data protection |
+| **Capacitors** | **Through-Hole Electrolytic** | `6× 100 µF` (`25 V+`), `6× 470 µF` (`16 V+`) | Input smoothing before buck + `5 V` output rail smoothing |
+| **6×** | **Perf-Board & Headers** | `5 × 7 cm` double-sided perf-board + `2.54 mm` female pin headers | Socketed carrier boards (snapped to `18 × 12` holes per node, includes 1 spare) |
 | **1×** | **Connectors & Wiring** | 3-pin `JST-XH` (`2.54 mm`) sets, `30 AWG` silicone wire, `Tesa 51608` fleece loom tape | Detachable LED leads, tight door routing, rattle-free wrapping |
 | **1×** | **3D Filament & Foil Tape** | Black **PETG or ASA** (`1.75 mm`) + self-adhesive aluminium foil tape | Heat-resistant enclosures/couplers + internal light-pipe reflector |
 | **1×** | **CAN Transceiver *(Optional)*** | `SN65HVD230` 3.3 V CAN breakout board (leave `120 Ω` jumper open) | Read-only `CAN B` listener on Master (`GPIO 5` / `GPIO 6`) |
 
-*Note that some of these items are not entirely necessary, but may help if you have issues - headers and sockets make ESP32-C3 removal easy without desoldering and the adhesive foil tape reflects scattered light back inside the light guides, improving efficiency/brightness*
+*Optional extras: female sockets/headers make ESP32-C3 swaps easy without desoldering, and aluminium foil tape helps reflect light inside acrylic guides. Always confirm **Brown = GND** and **Blue / Yellow = +12 V PWM** on your actual harness before splicing.*
 
 ## How It Works
-* **Stealth OEM Fallback & Directional Unlock:** Boots in the last saved state (`mode = 0` Stealth OEM (follows factory original 3-colour ambient lighting modes) or `mode = 1` Custom RGBW). Scrolling **6 steps forward within 5 seconds** on the COMAND Ambient Colour screen unlocks Custom Mode, breathes a soft ~3.4 s warm champagne/warm white wave across the cabin, and launches the **`MB Ambient`** Wi-Fi hotspot (`http://192.168.4.1` / `http://mb-ambient.local`); scrolling **6 steps backward within 5 seconds** returns to Stealth OEM Mode and closes Wi-Fi.
+* **OEM Fallback & Directional Unlock:** Boots in the last saved state (`mode = 0` OEM, following factory 3-colour ambient lighting, or `mode = 1` Custom RGBW). Scrolling **6 steps forward within 5 seconds** on the COMAND Ambient Colour screen unlocks Custom Mode, breathes a soft ~3.4 s warm champagne/warm white wave across the cabin, and launches the **`MB Ambient`** Wi-Fi hotspot (`http://192.168.4.1` / `http://mb-ambient.local`); scrolling **6 steps backward within 5 seconds** returns to OEM Mode and closes Wi-Fi.
 * **Phone-Free Preset Cycling:** Once Custom Mode is unlocked, single forward/backward clicks on the factory COMAND ambient wheel cycle directly through the `presets.json` colour table stored on the master—no phone required while driving.
 * **True RGBW White Mixing:** Dedicated Natural White (`W`) diodes blend with `R,G,B` channels to reproduce crisp OEM-grade cool whites, warm ambers, and soft pastel tones without the colour shift of mixed RGB.
-* **Flash-Once Wireless Door Sync:** The centre console master broadcasts a 25-byte `SyncPacket` over **ESP-NOW** to the four door slaves (`DOOR_FL`, `DOOR_FR`, `DOOR_RL`, `DOOR_RR`), including per-door courtesy override masking (`doorMask`) so door cards never need to be opened again after initial install.
+* **Flash-Once Wireless Door Sync:** The centre console master broadcasts a `SyncPacket` over **ESP-NOW** to the four door slaves (`DOOR_FL`, `DOOR_FR`, `DOOR_RL`, `DOOR_RR`), including per-door courtesy override masking (`doorMask`) so door cards never need to be opened again after initial install.
 * **Unified Web UI & Over-the-Air Updates:** When **`MB Ambient`** Wi-Fi is active, `index.html` provides live RGBW/zone tuning plus an integrated OTA uploader (`/update`) for `index.html`, `presets.json`, and `master.ino.bin`.
 * **Read-Only CAN (Optional Advanced Setup):** When wired, the master listens on `CAN B` at 125 kbps in `TWAI_MODE_LISTEN_ONLY`, triggering per-door courtesy white and Dynamic Select drive-mode pulses without ever transmitting onto the vehicle bus.
 
 ## Repository Structure
 * `README.md` — Project overview, shopping list, architecture summary, and builder notes.
 * `INSTALL.md` — Step-by-step build, trim fitment, and post-install checks.
-* `Index.html` - Web UI to edit settings - viewable on devices connected to the `MB Ambient` WiFi network
+* `index.html` — Web UI to edit settings, viewable on devices connected to the `MB Ambient` Wi-Fi network.
 * `LIGHTMODES.md` — RGBW colour tables, zones, and animation settings.
 * `ADVANCED_SETUP.md` — Optional `CAN B` tap and ID-sniffing workflow for door-open and drive-mode reactions.
 * `firmware/` — `master/master.ino`, `slaves.ino`, and `master/presets.json`.
