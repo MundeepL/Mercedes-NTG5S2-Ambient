@@ -1,0 +1,657 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>MB Ambient Tuner</title>
+  <style>
+    :root {
+      --bg: #090c11;
+      --surface: #111621;
+      --surface-2: #18202d;
+      --border: rgba(255, 255, 255, 0.08);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #3b82f6;
+      --ok: #10b981;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --r: 12px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at 50% -20%, #152238 0%, var(--bg) 70%);
+      color: var(--text);
+      padding: 16px 14px 100px;
+      max-width: 720px;
+      margin-inline: auto;
+      -webkit-font-smoothing: antialiased;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 14px;
+    }
+    h1 { font-size: 1.15rem; margin: 0; font-weight: 700; letter-spacing: -0.01em; }
+    .badge-row { display: flex; gap: 6px; }
+    .badge {
+      font-size: 0.72rem;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      font-weight: 550;
+      white-space: nowrap;
+    }
+    .badge.ok { color: var(--ok); border-color: rgba(16, 185, 129, 0.3); }
+    .badge.warn { color: var(--warn); border-color: rgba(245, 158, 11, 0.3); }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--r);
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    .card-title {
+      font-size: 0.88rem;
+      font-weight: 600;
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .car-container {
+      background: #06090e;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .car-svg {
+      width: 100%;
+      max-width: 250px;
+      height: auto;
+      display: block;
+    }
+
+    .controls-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 8px;
+      flex-wrap: wrap;
+    }
+    .seg {
+      display: inline-flex;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 3px;
+      gap: 3px;
+    }
+    .seg button {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .seg button[aria-pressed="true"] {
+      background: var(--text);
+      color: #0c1017;
+    }
+    select, input[type="search"] {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 0.84rem;
+      outline: none;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin-bottom: 10px;
+    }
+    .field label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    .field label span:last-child { color: var(--text); font-weight: 600; }
+    input[type="range"] {
+      -webkit-appearance: none;
+      width: 100%;
+      height: 6px;
+      border-radius: 3px;
+      background: #1e293b;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    @media (max-width: 460px) {
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+
+    .colour-strip {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 12px;
+      align-items: center;
+      margin-top: 8px;
+    }
+    .colour-chip-wrap {
+      position: relative;
+      width: 42px;
+      height: 42px;
+    }
+    input[type="color"] {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      opacity: 0;
+      cursor: pointer;
+    }
+    .color-preview {
+      width: 42px;
+      height: 42px;
+      border-radius: 8px;
+      border: 1.5px solid rgba(255,255,255,0.25);
+      background: var(--accent);
+    }
+    .hue-bar {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 10px;
+      border-radius: 999px;
+      background: linear-gradient(90deg,#ff3b30,#ff9500,#ffcc00,#34c759,#00c7be,#007aff,#af52de,#ff2d55,#ff3b30);
+      cursor: pointer;
+    }
+
+    .presets {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+      gap: 6px;
+      max-height: 160px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+    .preset {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 9px;
+      color: var(--text);
+      font-size: 0.78rem;
+      text-align: left;
+      cursor: pointer;
+    }
+    .preset.active { border-color: var(--accent); background: rgba(59, 130, 246, 0.14); }
+    .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; border: 1px solid rgba(255,255,255,0.2); }
+
+    .hidden { display: none; }
+
+    details summary { cursor: pointer; font-size: 0.84rem; font-weight: 600; color: var(--muted); }
+    pre {
+      background: #07090d;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px;
+      font-size: 0.72rem;
+      max-height: 120px;
+      overflow: auto;
+      margin: 8px 0 0;
+    }
+    .btn {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn.danger { color: var(--danger); border-color: rgba(239, 68, 68, 0.35); }
+
+    .dock {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: rgba(9, 12, 17, 0.88);
+      backdrop-filter: blur(12px);
+      border-top: 1px solid var(--border);
+      padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+    }
+    .dock > div { max-width: 720px; margin: auto; display: grid; grid-template-columns: 1.3fr 1fr; gap: 8px; }
+    .muted { color: var(--muted); font-size: 0.78rem; line-height: 1.4; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>MB Ambient Tuner</h1>
+    <div class="badge-row">
+      <span id="sessionBadge" class="badge">Connecting…</span>
+      <span id="canBadge" class="badge">CAN —</span>
+    </div>
+  </header>
+
+  <section class="card" style="padding: 10px 14px;">
+    <div class="car-container">
+      <!-- Rotated 90° clockwise: front (bonnet) at top, rear at bottom -->
+      <svg class="car-svg" viewBox="0 0 240 460" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+            <feGaussianBlur stdDeviation="3.5" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+        </defs>
+
+        <!-- Body outline -->
+        <path d="M 120 14 C 82 14, 42 42, 32 95 C 25 140, 28 200, 32 245 C 38 305, 42 370, 52 405 C 62 435, 88 446, 120 446 C 152 446, 178 435, 188 405 C 198 370, 202 305, 208 245 C 212 200, 215 140, 208 95 C 198 42, 158 14, 120 14 Z" stroke="#1e293b" stroke-width="2.5" />
+        <!-- Glass / cabin frame -->
+        <path d="M 54 128 C 82 114, 158 114, 186 128 L 194 345 C 166 362, 74 362, 46 345 Z" stroke="#182232" stroke-width="1.5" />
+        <!-- Steering wheel -->
+        <circle cx="154" cy="168" r="14" stroke="#243044" stroke-width="1.8" />
+        <!-- Front & rear seats -->
+        <rect x="58" y="176" width="44" height="54" rx="7" stroke="#161f2e" stroke-width="1.5" />
+        <rect x="138" y="176" width="44" height="54" rx="7" stroke="#161f2e" stroke-width="1.5" />
+        <rect x="54" y="305" width="56" height="44" rx="7" stroke="#141c29" stroke-width="1.5" />
+        <rect x="130" y="305" width="56" height="44" rx="7" stroke="#141c29" stroke-width="1.5" />
+        <!-- B-pillar -->
+        <line x1="36" y1="276" x2="204" y2="276" stroke="#182130" stroke-width="2" />
+
+        <!-- Centre console (waterfall + twin rails) -->
+        <rect id="zConsoleBg" x="108" y="162" width="24" height="122" rx="6" fill="#3b82f6" opacity="0.14" />
+        <line id="zWaterfall1" x1="112" y1="166" x2="112" y2="280" stroke="#3b82f6" stroke-width="3.5" stroke-linecap="round" filter="url(#glow)" />
+        <line id="zWaterfall2" x1="128" y1="166" x2="128" y2="280" stroke="#3b82f6" stroke-width="3.5" stroke-linecap="round" filter="url(#glow)" />
+
+        <!-- Front doors (left = driver RHD, right = passenger) -->
+        <path id="zFrontL" d="M 41 156 L 43 266" stroke="#3b82f6" stroke-width="3.5" stroke-linecap="round" filter="url(#glow)" />
+        <path id="zFrontR" d="M 199 156 L 197 266" stroke="#3b82f6" stroke-width="3.5" stroke-linecap="round" filter="url(#glow)" />
+        <line id="zFrontHandleL" x1="49" y1="196" x2="51" y2="232" stroke="#3b82f6" stroke-width="2.2" stroke-linecap="round" opacity="0.6" />
+        <line id="zFrontHandleR" x1="191" y1="196" x2="189" y2="232" stroke="#3b82f6" stroke-width="2.2" stroke-linecap="round" opacity="0.6" />
+
+        <!-- Rear doors -->
+        <path id="zRearL" d="M 46 286 L 52 362" stroke="#3b82f6" stroke-width="3.2" stroke-linecap="round" filter="url(#glow)" />
+        <path id="zRearR" d="M 194 286 L 188 362" stroke="#3b82f6" stroke-width="3.2" stroke-linecap="round" filter="url(#glow)" />
+        <line id="zRearHandleL" x1="56" y1="312" x2="59" y2="338" stroke="#3b82f6" stroke-width="2.2" stroke-linecap="round" opacity="0.6" />
+        <line id="zRearHandleR" x1="184" y1="312" x2="181" y2="338" stroke="#3b82f6" stroke-width="2.2" stroke-linecap="round" opacity="0.6" />
+      </svg>
+    </div>
+
+    <div class="controls-row">
+      <div class="seg" role="group" aria-label="Mode">
+        <button id="mOem" type="button" aria-pressed="true">OEM Stealth</button>
+        <button id="mCustom" type="button" aria-pressed="false">Custom RGBW</button>
+      </div>
+      <select id="anim" aria-label="Effect">
+        <option value="0">Static</option>
+        <option value="2">Wave Effect</option>
+        <option value="3">Spatial Drift</option>
+      </select>
+    </div>
+    <div id="status" class="muted">RAM edits active — press Save to commit to car.</div>
+  </section>
+
+  <section class="card">
+    <div class="card-title">Brightness & Zones</div>
+    <div class="field" style="margin-bottom: 14px;">
+      <label for="s_masterBright"><span>Master Brightness</span><span id="v_masterBright">200</span></label>
+      <input id="s_masterBright" type="range" min="0" max="255" data-k="masterBright" style="height: 8px;" />
+    </div>
+    <div class="grid-2">
+      <div class="field">
+        <label for="s_waterfallLvl"><span>Centre Console %</span><span id="v_waterfallLvl">100</span></label>
+        <input id="s_waterfallLvl" type="range" min="0" max="100" data-k="waterfallLvl" />
+      </div>
+      <div class="field">
+        <label for="s_handlePct"><span>Handles & Pockets %</span><span id="v_handlePct">75</span></label>
+        <input id="s_handlePct" type="range" min="0" max="100" data-k="handlePct" />
+      </div>
+    </div>
+    <div class="grid-2" style="margin-top: 4px;">
+      <div class="field">
+        <label for="s_frontDoorLvl"><span>Front Doors %</span><span id="v_frontDoorLvl">100</span></label>
+        <input id="s_frontDoorLvl" type="range" min="0" max="100" data-k="frontDoorLvl" />
+      </div>
+      <div class="field">
+        <label for="s_rearDoorLvl"><span>Rear Doors %</span><span id="v_rearDoorLvl">100</span></label>
+        <input id="s_rearDoorLvl" type="range" min="0" max="100" data-k="rearDoorLvl" />
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-title">Colour & White Mix <span id="rgbwReadout" class="muted">RGBW</span></div>
+    <div class="colour-strip">
+      <div class="colour-chip-wrap">
+        <div id="colorPreview" class="color-preview"></div>
+        <input id="colorPick" type="color" value="#3b82f6" aria-label="Hex color picker" />
+      </div>
+      <div>
+        <input id="hueBar" class="hue-bar" type="range" min="0" max="360" value="215" aria-label="Hue" />
+        <div class="field" style="margin-top: 8px; margin-bottom: 0;">
+          <label for="s_w1"><span>Natural White (W1)</span><span id="v_w1">35</span></label>
+          <input id="s_w1" type="range" min="0" max="255" data-k="w1" />
+        </div>
+      </div>
+    </div>
+
+    <div class="card-title" style="margin-top: 16px; margin-bottom: 8px;">
+      <span>Presets</span>
+      <input id="presetSearch" type="search" placeholder="Search presets…" style="width: 130px; font-size: 0.78rem; padding: 4px 8px;" />
+    </div>
+    <div id="presets" class="presets"></div>
+  </section>
+
+  <section id="animPanel" class="card hidden">
+    <div class="card-title">Animation Settings</div>
+
+    <div id="waveControls">
+      <div class="field">
+        <label for="s_waveSpeed"><span>Wave Speed</span><span id="v_waveSpeed">30</span></label>
+        <input id="s_waveSpeed" type="range" min="1" max="100" data-k="waveSpeed" />
+      </div>
+      <div class="field">
+        <label for="s_waveDepth"><span>Wave Depth</span><span id="v_waveDepth">40</span></label>
+        <input id="s_waveDepth" type="range" min="0" max="100" data-k="waveDepth" />
+      </div>
+      <div class="field">
+        <label for="s_phaseStep"><span>Front to Rear Phase Offset</span><span id="v_phaseStep">64</span></label>
+        <input id="s_phaseStep" type="range" min="0" max="255" data-k="phaseStep" />
+      </div>
+    </div>
+
+    <div id="secondaryColourControls" style="margin-top: 10px;">
+      <div class="card-title" style="margin-bottom: 6px;">
+        <span>Secondary Colour</span>
+        <span id="rgbwReadout2" class="muted">R2 G2 B2 W2</span>
+      </div>
+      <div class="colour-strip">
+        <div class="colour-chip-wrap">
+          <div id="colorPreview2" class="color-preview" style="background: #00e5ff;"></div>
+          <input id="colorPick2" type="color" value="#00e5ff" aria-label="Secondary color picker" />
+        </div>
+        <div style="flex: 1;">
+          <div class="field" style="margin-bottom: 0;">
+            <label for="s_w2"><span>Secondary White (W2)</span><span id="v_w2">0</span></label>
+            <input id="s_w2" type="range" min="0" max="255" data-k="w2" />
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <details>
+      <summary>Advanced: OTA Updates & CAN-B Log</summary>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px;">
+        <input id="otaFile" type="file" accept=".html,.json,.bin" style="font-size: 0.8rem;" />
+        <button id="otaBtn" class="btn" type="button">Upload</button>
+        <button id="canBtn" class="btn" type="button">Read CAN Log</button>
+      </div>
+      <pre id="canLog">Tap "Read CAN Log" to inspect vehicle frames (does not reset idle timer).</pre>
+    </details>
+  </section>
+
+  <div class="dock">
+    <div>
+      <button id="saveBtn" class="btn primary" type="button">Save to Car</button>
+      <button id="closeBtn" class="btn danger" type="button">Close Wi-Fi</button>
+    </div>
+  </div>
+
+  <script>
+    const IDLE_MS = 5 * 60 * 1000;
+    const $ = (s) => document.querySelector(s);
+    const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+    const toHex = (r, g, b) => "#" + [r, g, b].map(v => clamp(v|0, 0, 255).toString(16).padStart(2, "0")).join("");
+    const fromHex = (h) => [0,2,4].map(i => parseInt(h.slice(1+i, 3+i), 16) || 0);
+
+    let state = {
+      mode: 1, anim: 0, presetIdx: 0, canReady: false,
+      r1: 59, g1: 130, b1: 246, w1: 35,
+      r2: 0, g2: 229, b2: 255, w2: 0,
+      masterBright: 200, waterfallLvl: 100, frontDoorLvl: 100, rearDoorLvl: 100, handlePct: 75,
+      waveSpeed: 30, waveDepth: 40, phaseStep: 64
+    };
+    let presets = [
+      { name: "Polar Blue", r1: 0, g1: 145, b1: 255, w1: 35 },
+      { name: "Warm White", r1: 255, g1: 140, b1: 20, w1: 200 },
+      { name: "Ocean Drift", r1: 0, g1: 51, b1: 255, w1: 0, anim: 3 },
+      { name: "Pure Red", r1: 255, g1: 0, b1: 0, w1: 0 },
+      { name: "Solar Orange", r1: 255, g1: 90, b1: 0, w1: 0 },
+      { name: "Emerald", r1: 0, g1: 255, b1: 70, w1: 0 }
+    ];
+    let isLocalDemo = false, lastChangeAt = Date.now(), expired = false, pushTimer = null, pollTimer = null;
+
+    function rgbToHue(r, g, b) {
+      r /= 255; g /= 255; b /= 255;
+      const max = Math.max(r,g,b), min = Math.min(r,g,b), d = max - min;
+      if (!d) return 0;
+      let h = max === r ? (g-b)/d + (g<b?6:0) : max === g ? (b-r)/d + 2 : (r-g)/d + 4;
+      return Math.round(h * 60);
+    }
+    function hueToRgb(h) {
+      const c = 1, x = 1 - Math.abs(((h/60)%2) - 1);
+      const [r,g,b] = h<60?[c,x,0]:h<120?[x,c,0]:h<180?[0,c,x]:h<240?[0,x,c]:h<300?[x,0,c]:[c,0,x];
+      return [Math.round(r*255), Math.round(g*255), Math.round(b*255)];
+    }
+
+    function updateCarVisual() {
+      const mixW = Math.min(255, state.w1 || 0);
+      const r = Math.min(255, (state.r1 || 0) + mixW * 0.35);
+      const g = Math.min(255, (state.g1 || 0) + mixW * 0.35);
+      const b = Math.min(255, (state.b1 || 0) + mixW * 0.35);
+      const col = state.mode === 0 ? "#1d4ed8" : `rgb(${r|0},${g|0},${b|0})`;
+      const m = (state.masterBright ?? 200) / 255;
+
+      const setStroke = (id, lvl, isHandle = false) => {
+        const el = $(id);
+        if (!el) return;
+        el.setAttribute("stroke", col);
+        const base = isHandle ? 0.35 : 0.88;
+        el.setAttribute("opacity", String(0.12 + base * m * ((lvl ?? 100) / 100)));
+      };
+
+      const cBg = $("#zConsoleBg");
+      if (cBg) {
+        cBg.setAttribute("fill", col);
+        cBg.setAttribute("opacity", String(0.06 + 0.22 * m * ((state.waterfallLvl ?? 100) / 100)));
+      }
+      setStroke("#zWaterfall1", state.waterfallLvl);
+      setStroke("#zWaterfall2", state.waterfallLvl);
+      setStroke("#zFrontL", state.frontDoorLvl);
+      setStroke("#zFrontR", state.frontDoorLvl);
+      setStroke("#zRearL", state.rearDoorLvl);
+      setStroke("#zRearR", state.rearDoorLvl);
+
+      setStroke("#zFrontHandleL", state.handlePct, true);
+      setStroke("#zFrontHandleR", state.handlePct, true);
+      setStroke("#zRearHandleL", state.handlePct, true);
+      setStroke("#zRearHandleR", state.handlePct, true);
+    }
+
+    function syncUI() {
+      $("#mOem").setAttribute("aria-pressed", state.mode === 0);
+      $("#mCustom").setAttribute("aria-pressed", state.mode === 1);
+      const anim = state.anim === 1 ? 0 : (state.anim ?? 0);
+      $("#anim").value = String(anim);
+
+      const isAnim = anim !== 0;
+      $("#animPanel").classList.toggle("hidden", !isAnim);
+      $("#waveControls").style.display = anim === 2 ? "block" : "none";
+      $("#secondaryColourControls").style.display = isAnim ? "block" : "none";
+
+      $("#canBadge").textContent = isLocalDemo ? "Local Preview" : (state.canReady ? "CAN RX" : "CAN OFF");
+
+      const hex1 = toHex(state.r1, state.g1, state.b1);
+      $("#colorPick").value = hex1;
+      $("#colorPreview").style.background = hex1;
+      if (document.activeElement !== $("#hueBar")) {
+        $("#hueBar").value = rgbToHue(state.r1, state.g1, state.b1);
+      }
+
+      const hex2 = toHex(state.r2, state.g2, state.b2);
+      $("#colorPick2").value = hex2;
+      $("#colorPreview2").style.background = hex2;
+
+      $("#rgbwReadout").textContent = `${state.r1}, ${state.g1}, ${state.b1}, ${state.w1}`;
+      $("#rgbwReadout2").textContent = `${state.r2}, ${state.g2}, ${state.b2}, ${state.w2}`;
+
+      document.querySelectorAll("input[data-k]").forEach(el => {
+        const k = el.dataset.k, v = state[k] ?? 0;
+        if (document.activeElement !== el) el.value = v;
+        const out = $(`#v_${k}`);
+        if (out) out.textContent = v;
+      });
+
+      updateCarVisual();
+      renderPresets();
+    }
+
+    function renderPresets() {
+      const q = ($("#presetSearch").value || "").toLowerCase().trim();
+      const list = presets.map((p, i) => ({ p, i })).filter(({ p }) => !q || p.name.toLowerCase().includes(q));
+      $("#presets").innerHTML = list.map(({ p, i }) => {
+        const active = state.mode === 1 && state.presetIdx === i;
+        const bg = toHex(Math.min(255,(p.r1||0)+(p.w1||0)*0.3), Math.min(255,(p.g1||0)+(p.w1||0)*0.3), Math.min(255,(p.b1||0)+(p.w1||0)*0.3));
+        return `<button type="button" class="preset ${active?"active":""}" data-i="${i}"><span class="dot" style="background:${bg}"></span><span>${p.name}</span></button>`;
+      }).join("") || `<div class="muted">No presets match.</div>`;
+      $("#presets").querySelectorAll(".preset").forEach(b => {
+        b.onclick = () => {
+          const i = Number(b.dataset.i), p = presets[i];
+          state = { ...state, mode: 1, presetIdx: i, r1: p.r1, g1: p.g1, b1: p.b1, w1: p.w1||0, r2: p.r2??p.r1, g2: p.g2??p.g1, b2: p.b2??p.b1, w2: p.w2??0, anim: p.anim===1?0:(p.anim??0) };
+          schedulePush(false);
+        };
+      });
+    }
+
+    function updateBadge() {
+      const b = $("#sessionBadge");
+      if (isLocalDemo) { b.textContent = "Local Preview"; b.className = "badge"; return; }
+      const rem = Math.max(0, IDLE_MS - (Date.now() - lastChangeAt));
+      if (expired || rem === 0) { b.textContent = "Timed out"; b.className = "badge warn"; return; }
+      const s = Math.ceil(rem / 1000);
+      b.textContent = `${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`;
+      b.className = "badge ok";
+    }
+
+    function markChange() { lastChangeAt = Date.now(); expired = false; updateBadge(); startPolling(); }
+
+    function expire(msg) {
+      if (isLocalDemo) return;
+      expired = true; clearInterval(pollTimer); pollTimer = null;
+      $("#status").textContent = msg; updateBadge();
+    }
+
+    function schedulePush(save) {
+      markChange(); syncUI();
+      clearTimeout(pushTimer);
+      pushTimer = setTimeout(() => pushState(save), 120);
+    }
+
+    async function pushState(save) {
+      if (isLocalDemo) { $("#status").textContent = save ? "Preview saved locally." : "Preview updated."; return; }
+      try {
+        const r = await fetch("/api/state", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...state, save }) });
+        if (!r.ok) throw 0;
+        state = await r.json(); syncUI();
+        $("#status").textContent = save ? "Saved to car." : "Synced to RAM.";
+      } catch { expire("Wi-Fi closed or timed out. Scroll COMAND wheel 6 steps to reopen."); }
+    }
+
+    function startPolling() {
+      if (isLocalDemo || pollTimer) return;
+      pollTimer = setInterval(async () => {
+        updateBadge();
+        if (document.hidden || expired) return;
+        if (Date.now() - lastChangeAt >= IDLE_MS) { expire("Idle timeout (5 min). Scroll COMAND wheel 6 steps to reopen."); return; }
+        try {
+          const r = await fetch("/api/state");
+          if (!r.ok) throw 0;
+          state = await r.json(); syncUI();
+        } catch { expire("Connection closed."); }
+      }, 2500);
+    }
+
+    $("#mOem").onclick = () => { state.mode = 0; schedulePush(false); };
+    $("#mCustom").onclick = () => { state.mode = 1; schedulePush(false); };
+    $("#anim").onchange = (e) => { state.anim = Number(e.target.value); schedulePush(false); };
+    $("#presetSearch").oninput = renderPresets;
+    $("#hueBar").oninput = (e) => { const [r,g,b] = hueToRgb(Number(e.target.value)); state.mode = 1; Object.assign(state,{r1:r,g1:g,b1:b}); schedulePush(false); };
+    $("#colorPick").oninput = (e) => { const [r,g,b] = fromHex(e.target.value); state.mode = 1; Object.assign(state,{r1:r,g1:g,b1:b}); schedulePush(false); };
+    $("#colorPick2").oninput = (e) => { const [r,g,b] = fromHex(e.target.value); Object.assign(state,{r2:r,g2:g,b2:b}); schedulePush(false); };
+    document.querySelectorAll("input[data-k]").forEach(el => {
+      el.oninput = () => { state[el.dataset.k] = Number(el.value); if (el.dataset.k !== "w2") state.mode = 1; schedulePush(false); };
+    });
+    $("#saveBtn").onclick = () => { markChange(); pushState(true); };
+    $("#closeBtn").onclick = async () => {
+      markChange();
+      if (!isLocalDemo) await fetch("/api/wifi-close", { method: "POST" }).catch(() => {});
+      expire("Saved & closed Wi-Fi.");
+    };
+    $("#canBtn").onclick = async () => {
+      if (isLocalDemo) { $("#canLog").textContent = "Demo mode: no live CAN-B feed."; return; }
+      const d = await (await fetch("/api/can-log")).json();
+      $("#canLog").textContent = (d.frames || []).map(f => `${f.id} (${f.msAgo}ms): ${f.data}`).join("\n") || "No frames.";
+    };
+    $("#otaBtn").onclick = async () => {
+      const f = $("#otaFile").files[0]; if (!f || isLocalDemo) return;
+      markChange();
+      const fd = new FormData(); fd.append("update", f, f.name);
+      const out = await (await fetch("/update", { method: "POST", body: fd })).json();
+      $("#status").textContent = out.reboot ? "Flashed — rebooting…" : "Uploaded.";
+    };
+
+    (async function init() {
+      try {
+        const [sRes, pRes] = await Promise.allSettled([fetch("/api/state"), fetch("/api/presets")]);
+        if (sRes.status !== "fulfilled" || !sRes.value.ok) throw 0;
+        state = await sRes.value.json();
+        if (pRes.status === "fulfilled" && pRes.value.ok) {
+          const pj = await pRes.value.json();
+          presets = Array.isArray(pj) ? pj : (pj.presets || presets);
+        }
+        syncUI(); updateBadge(); startPolling();
+      } catch {
+        isLocalDemo = true;
+        syncUI(); updateBadge();
+        $("#status").textContent = "Offline preview — connect to MB Ambient Wi-Fi for live sync.";
+      }
+    })();
+  </script>
+</body>
+</html>
