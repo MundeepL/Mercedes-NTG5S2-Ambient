@@ -24,3 +24,4 @@ Buck OUT (5.00 V) ──┬──[470 µF 16 V+]──> ESP32 5V (unplug 5V befo
 Buck GND ───────────┴──> ESP32 GND & SK6812 GND
 
 ESP32 GPIO 4 ──[330 Ω]──> SK6812 Data In
+```
