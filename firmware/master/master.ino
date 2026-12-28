@@ -1,5 +1,6 @@
 #include <WiFi.h>
 #include <esp_now.h>
+#include <esp_wifi.h>
 #include <WebServer.h>
 #include <DNSServer.h>
 #include <ESPmDNS.h>
@@ -13,42 +14,44 @@
 // ============================================================================
 // 1. HARDWARE, NETWORK, CAN-B & LED CONFIG
 // ============================================================================
-#define LED_PIN               4
-#define PIN_BLUE_SENSE        2
-#define PIN_AMBER_SENSE       3
-#define SOFT_START_MS         350.0f
-#define WIFI_IDLE_TIMEOUT_MS  (5UL * 60UL * 1000UL) // 5 minutes of inactivity
-#define NVS_SAVE_DEBOUNCE_MS  2500UL
-#define SYNC_HEARTBEAT_MS     500UL
-#define PULSE_SYNC_INTERVAL_MS 40UL
-#define UNLOCK_SYNC_INTERVAL_MS 35UL
-#define PWM_SAMPLE_WINDOW_US  5000UL
+#define LED_PIN                    4
+#define PIN_BLUE_SENSE             2
+#define PIN_AMBER_SENSE            3
+#define SOFT_START_MS              350.0f
+#define WIFI_IDLE_TIMEOUT_MS       (5UL * 60UL * 1000UL)
+#define NVS_SAVE_DEBOUNCE_MS       2500UL
+#define SYNC_HEARTBEAT_MS          2500UL
+#define PWM_SAMPLE_WINDOW_US       8000UL
+#define PWM_POLL_OEM_MS            80UL
+#define PWM_POLL_CUSTOM_MS         260UL
+#define WIFI_CHANNEL               1
 
 // Read-only CAN B (125 kbps) via SN65HVD230 3.3V transceiver
-#define CAN_TX_PIN            GPIO_NUM_5
-#define CAN_RX_PIN            GPIO_NUM_6
-#define CAN_ENABLED           true
+#define CAN_TX_PIN                 GPIO_NUM_5
+#define CAN_RX_PIN                 GPIO_NUM_6
+#define CAN_ENABLED                true
 
-#define CAN_ID_DOORS          0x236
-#define CAN_ID_DRIVEMODE      0x240
+#define CAN_ID_DOORS               0x236
+#define CAN_ID_DRIVEMODE           0x240
 
-#define AP_SSID               "MB Ambient"
-#define MDNS_HOSTNAME         "mb-ambient"
+#define AP_SSID                    "MB Ambient"
+#define MDNS_HOSTNAME              "mb-ambient"
 
-#define WATERFALL_LEDS        2
-#define CONSOLE_LEDS          2
-#define TOTAL_LEDS            (WATERFALL_LEDS + CONSOLE_LEDS)
-#define MAX_PRESETS           96
+#define WATERFALL_LEDS             2
+#define CONSOLE_LEDS               2
+#define TOTAL_LEDS                 (WATERFALL_LEDS + CONSOLE_LEDS)
+#define MAX_PRESETS                96
 
-#define MASK_DOOR_FL          0x01
-#define MASK_DOOR_FR          0x02
-#define MASK_DOOR_RL          0x04
-#define MASK_DOOR_RR          0x08
+#define MASK_DOOR_FL               0x01
+#define MASK_DOOR_FR               0x02
+#define MASK_DOOR_RL               0x04
+#define MASK_DOOR_RR               0x08
 
-#define UNLOCK_R              255
-#define UNLOCK_G              140
-#define UNLOCK_B              15
-#define UNLOCK_W              160
+#define UNLOCK_R                   255
+#define UNLOCK_G                   140
+#define UNLOCK_B                   15
+#define UNLOCK_W                   160
+#define WELCOME_DURATION_MS        3200UL
 
 Adafruit_NeoPixel strip(TOTAL_LEDS, LED_PIN, NEO_GRBW + NEO_KHZ800);
 WebServer server(80);
@@ -56,12 +59,12 @@ DNSServer dnsServer;
 Preferences prefs;
 
 // ============================================================================
-// 2. SHARED ESP-NOW SYNC PACKET & PRESET TABLE
+// 2. SHARED ESP-NOW SYNC PACKET & PRESET TABLE (25 BYTES, PACKED)
 // ============================================================================
 struct __attribute__((packed)) SyncPacket {
-  uint8_t  magic;
-  uint8_t  mode;          // 0 = OEM Follow (Stealth), 1 = Custom RGBW
-  uint8_t  anim;          // 0 = Static, 1 = Welcome, 2 = Wave, 3 = Drift
+  uint8_t  magic;          // 0xA5
+  uint8_t  mode;           // 0 = OEM Follow (Stealth), 1 = Custom RGBW
+  uint8_t  anim;           // 0 = Static, 1 = Welcome (one-shot), 2 = Wave, 3 = Drift
   uint8_t  r1, g1, b1, w1;
   uint8_t  r2, g2, b2, w2;
   uint8_t  masterBright;
@@ -90,28 +93,43 @@ uint8_t activePresetIdx = 0;
 
 SyncPacket state = {
   0xA5, 0, 0,
-  0, 0, 0, 255,
-  0, 90, 255, 180,
+  0, 145, 255, 35,
+  0, 229, 255, 0,
   200, 100, 100, 100, 100, 75,
   30, 40, 64,
   0x00,
   0, 0, 0, 255
 };
 
-uint8_t broadcastAddr[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+const uint8_t broadcastAddr[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+
 bool wifiTunerActive = false;
 bool webServerRunning = false;
 unsigned long wifiAutoCloseMs = 0;
 unsigned long lastWifiActivityMs = 0;
 unsigned long lastSyncMs = 0;
 unsigned long lastSaveRequestMs = 0;
+unsigned long lastPwmPollMs = 0;
 unsigned long bootMs = 0;
 bool pendingNvsSave = false;
 
-bool unlockWaveActive = false;
-unsigned long unlockWaveStartMs = 0;
-float unlockConsoleEnv = 0.0f;
+// Non-blocking ESP-NOW retry burst queue
+uint8_t burstRemaining = 0;
+unsigned long burstSpacingMs = 95;
+unsigned long nextBurstAtMs = 0;
 
+// Cached OEM PWM readings for adaptive polling
+float cachedBlueDuty = 0.0f;
+float cachedAmberDuty = 0.0f;
+float cachedOemDimmer = 0.0f;
+uint8_t cachedOemCode = 0;
+
+// One-shot Welcome sweep on entering Custom mode
+bool welcomeActive = false;
+unsigned long welcomeStartMs = 0;
+float welcomeConsoleEnv = 0.0f;
+
+// One-shot CAN drive-mode pulse
 bool canReady = false;
 bool canPulseActive = false;
 unsigned long canPulseStartMs = 0;
@@ -143,7 +161,7 @@ static inline uint8_t clampU8(int v, int lo = 0, int hi = 255) {
 }
 
 // ============================================================================
-// 3. HELPER ENVELOPE FOR MASTER-DRIVEN BREATH WAVE
+// 3. LOCAL ENVELOPE HELPERS
 // ============================================================================
 float calcBreathEnv(float elapsedMs, float delayMs) {
   float t = elapsedMs - delayMs;
@@ -215,12 +233,13 @@ void applyPreset(uint8_t idx, bool scheduleSave = true) {
 }
 
 // ============================================================================
-// 5. NVS PERSISTENCE & ESP-NOW BROADCAST
+// 5. NVS PERSISTENCE & CHANNEL-LOCKED ESP-NOW SYNC
 // ============================================================================
 void saveStateNow() {
   SyncPacket toSave = state;
   toSave.magic = 0xA5;
   toSave.doorMask = 0x00;
+  if (toSave.anim == 1) toSave.anim = 0; // Never persist one-shot Welcome as steady anim
 
   prefs.begin("mb-ambient", false);
   prefs.putBytes("cfg", &toSave, sizeof(SyncPacket));
@@ -237,29 +256,44 @@ void loadState() {
     prefs.getBytes("cfg", &saved, sizeof(SyncPacket));
     if (saved.magic == 0xA5) {
       saved.doorMask = 0x00;
+      if (saved.anim == 1) saved.anim = 0;
       state = saved;
     }
   }
   prefs.end();
 }
 
+void ensureBroadcastPeer(uint8_t channel) {
+  esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE);
+  esp_now_peer_info_t peer = {};
+  memcpy(peer.peer_addr, broadcastAddr, 6);
+  peer.channel = channel;
+  peer.encrypt = false;
+  if (esp_now_is_peer_exist(broadcastAddr)) {
+    esp_now_mod_peer(&peer);
+  } else {
+    esp_now_add_peer(&peer);
+  }
+}
+
 void broadcastSync() {
+  unsigned long now = millis();
   SyncPacket pkt = state;
   pkt.magic = 0xA5;
-  unsigned long now = millis();
 
-  if (unlockWaveActive) {
-    float elapsed = (float)(now - unlockWaveStartMs);
-    unlockConsoleEnv = calcBreathEnv(elapsed, 0.0f);
-    float frontEnv   = calcBreathEnv(elapsed, 350.0f);
-    float rearEnv    = calcBreathEnv(elapsed, 700.0f);
-
+  // Send one-shot Welcome (anim=1) only during the initial burst so slaves
+  // trigger their local sweep once without streaming frames.
+  if (welcomeActive) {
+    float elapsed = (float)(now - welcomeStartMs);
+    welcomeConsoleEnv = calcBreathEnv(elapsed, 0.0f);
     pkt.mode = 1;
-    pkt.anim = 0;
+    pkt.anim = 1;
     pkt.r1 = UNLOCK_R; pkt.g1 = UNLOCK_G; pkt.b1 = UNLOCK_B; pkt.w1 = UNLOCK_W;
-    pkt.frontDoorLvl = (uint8_t)(state.frontDoorLvl * frontEnv);
-    pkt.rearDoorLvl  = (uint8_t)(state.rearDoorLvl  * rearEnv);
-  } else if (canPulseActive) {
+  } else if (pkt.anim == 1) {
+    pkt.anim = 0;
+  }
+
+  if (canPulseActive) {
     float t = (float)(now - canPulseStartMs);
     float env = (t < 2200.0f) ? sinf((t / 2200.0f) * PI) : 0.0f;
     pkt.mode = 1;
@@ -272,6 +306,30 @@ void broadcastSync() {
 
   esp_now_send(broadcastAddr, (uint8_t *)&pkt, sizeof(SyncPacket));
   lastSyncMs = now;
+}
+
+void queueSyncBurst(uint8_t shots = 3, unsigned long spacingMs = 95) {
+  broadcastSync();
+  if (shots > 1) {
+    burstRemaining = shots - 1;
+    burstSpacingMs = spacingMs;
+    nextBurstAtMs = millis() + spacingMs;
+  }
+}
+
+void serviceSyncBurst(unsigned long now) {
+  if (burstRemaining > 0 && timeReached(now, nextBurstAtMs)) {
+    broadcastSync();
+    burstRemaining--;
+    nextBurstAtMs = now + burstSpacingMs;
+  }
+}
+
+void triggerWelcomeSweep(unsigned long now) {
+  welcomeActive = true;
+  welcomeStartMs = now;
+  canPulseActive = false;
+  queueSyncBurst(3, 95);
 }
 
 // ============================================================================
@@ -299,7 +357,7 @@ void triggerDriveModePulse(uint8_t r, uint8_t g, uint8_t b, uint8_t w) {
   pulseR = r; pulseG = g; pulseB = b; pulseW = w;
   canPulseActive = true;
   canPulseStartMs = millis();
-  broadcastSync();
+  queueSyncBurst(3, 85);
 }
 
 void pollCanBus() {
@@ -327,7 +385,7 @@ void pollCanBus() {
 
       if (newMask != state.doorMask) {
         state.doorMask = newMask;
-        broadcastSync();
+        queueSyncBurst(3, 95);
       }
     } else if (msg.identifier == CAN_ID_DRIVEMODE && msg.data_length_code >= 1) {
       uint8_t dm = msg.data[0] & 0x0F;
@@ -360,7 +418,9 @@ void startWifiTuner(unsigned long autoCloseDurationMs = 0) {
   touchWifiActivity();
 
   if (!wifiTunerActive) {
-    WiFi.softAP(AP_SSID);
+    WiFi.setSleep(false);
+    WiFi.softAP(AP_SSID, nullptr, WIFI_CHANNEL);
+    ensureBroadcastPeer(WIFI_CHANNEL);
     dnsServer.start(53, "*", WiFi.softAPIP());
     MDNS.begin(MDNS_HOSTNAME);
     if (!webServerRunning) {
@@ -381,6 +441,7 @@ void stopWifiTuner() {
   dnsServer.stop();
   MDNS.end();
   WiFi.softAPdisconnect(true);
+  ensureBroadcastPeer(WIFI_CHANNEL);
   wifiTunerActive = false;
   wifiAutoCloseMs = 0;
 }
@@ -470,7 +531,7 @@ void handlePostState() {
     return;
   }
 
-  unlockWaveActive = false;
+  uint8_t prevMode = state.mode;
   canPulseActive = false;
 
   if (doc["presetIdx"].is<int>()) {
@@ -502,7 +563,13 @@ void handlePostState() {
   if (doc["ovB"].is<int>())          state.ovB = clampU8(doc["ovB"]);
   if (doc["ovW"].is<int>())          state.ovW = clampU8(doc["ovW"]);
 
-  broadcastSync();
+  if (prevMode == 0 && state.mode == 1) {
+    triggerWelcomeSweep(millis());
+  } else {
+    if (state.mode == 0) welcomeActive = false;
+    queueSyncBurst(2, 120);
+  }
+
   if (doc["save"] | false) {
     saveStateNow();
   }
@@ -539,8 +606,9 @@ void setupWebServer() {
   server.on("/api/wifi-close", HTTP_POST, []() {
     touchWifiActivity();
     saveStateNow();
+    queueSyncBurst(2, 100);
     server.send(200, "application/json", "{\"ok\":true}");
-    delay(150);
+    delay(180);
     stopWifiTuner();
   });
 
@@ -598,7 +666,7 @@ void setupWebServer() {
 }
 
 // ============================================================================
-// 8. OEM PWM SAMPLER, STEALTH TRIGGER & PHONE-FREE PRESET CYCLING
+// 8. ADAPTIVE OEM PWM SAMPLER, STEALTH TRIGGER & PRESET CYCLING
 // ============================================================================
 float readPwmDuty(uint8_t pin) {
   uint32_t start = micros();
@@ -611,6 +679,26 @@ float readPwmDuty(uint8_t pin) {
   float avgMv = (float)sumMv / samples;
   if (avgMv < 150.0f) return 0.0f;
   return constrain((avgMv - 150.0f) / 2850.0f, 0.0f, 1.0f);
+}
+
+void updatePwmCache(unsigned long now) {
+  unsigned long interval = (state.mode == 0) ? PWM_POLL_OEM_MS : PWM_POLL_CUSTOM_MS;
+  if (lastPwmPollMs != 0 && !timeReached(now, lastPwmPollMs + interval)) return;
+  lastPwmPollMs = now;
+
+  cachedBlueDuty  = readPwmDuty(PIN_BLUE_SENSE);
+  cachedAmberDuty = readPwmDuty(PIN_AMBER_SENSE);
+  cachedOemDimmer = max(cachedBlueDuty, cachedAmberDuty);
+
+  if (cachedOemDimmer < 0.03f) {
+    cachedOemCode = 0;
+  } else if (cachedBlueDuty > 0.08f && cachedAmberDuty > 0.08f) {
+    cachedOemCode = 3;
+  } else if (cachedAmberDuty >= cachedBlueDuty) {
+    cachedOemCode = 1;
+  } else {
+    cachedOemCode = 2;
+  }
 }
 
 void handleComandWheel(uint8_t oemColourCode, unsigned long now) {
@@ -644,7 +732,7 @@ void handleComandWheel(uint8_t oemColourCode, unsigned long now) {
     int8_t dir = (ringDelta == 1) ? 1 : -1;
     stableCode = candidateCode;
 
-    if (stepCount == 0 || (now - sequenceStartMs > 5000) || ((stepCount > 0) != (dir > 0))) {
+    if (stepCount == 0 || (now - sequenceStartMs > 6000) || ((stepCount > 0) != (dir > 0))) {
       stepCount = dir;
       sequenceStartMs = now;
     } else {
@@ -655,28 +743,24 @@ void handleComandWheel(uint8_t oemColourCode, unsigned long now) {
       if (stepCount >= 6) {
         stepCount = 0;
         state.mode = 1;
-        unlockWaveActive = true;
-        unlockWaveStartMs = now;
-
         startWifiTuner();
         saveStateNow();
-        broadcastSync();
+        triggerWelcomeSweep(now);
       }
     } else {
       if (stepCount <= -6) {
         stepCount = 0;
-        unlockWaveActive = false;
+        welcomeActive = false;
         state.mode = 0;
-
         stopWifiTuner();
         saveStateNow();
-        broadcastSync();
-      } else if (!unlockWaveActive && presetCount > 0) {
+        queueSyncBurst(3, 90);
+      } else if (!welcomeActive && presetCount > 0) {
         uint8_t nextIdx = (dir > 0)
           ? (activePresetIdx + 1) % presetCount
           : (activePresetIdx + presetCount - 1) % presetCount;
         applyPreset(nextIdx, true);
-        broadcastSync();
+        queueSyncBurst(2, 110);
       }
     }
   }
@@ -695,12 +779,9 @@ void setup() {
   strip.show();
 
   WiFi.mode(WIFI_AP_STA);
+  WiFi.setSleep(false);
   if (esp_now_init() == ESP_OK) {
-    esp_now_peer_info_t peer = {};
-    memcpy(peer.peer_addr, broadcastAddr, 6);
-    peer.channel = 0;
-    peer.encrypt = false;
-    esp_now_add_peer(&peer);
+    ensureBroadcastPeer(WIFI_CHANNEL);
   }
 
   initCanListenOnly();
@@ -717,8 +798,9 @@ void setup() {
     stopWifiTuner();
   }
 
-  broadcastSync();
+  queueSyncBurst(3, 95);
   bootMs = millis();
+  updatePwmCache(bootMs);
 }
 
 void loop() {
@@ -746,41 +828,29 @@ void loop() {
     saveStateNow();
   }
 
-  if (unlockWaveActive) {
-    if (timeReached(now, unlockWaveStartMs + 3200)) {
-      unlockWaveActive = false;
-      broadcastSync();
-    } else if (timeReached(now, lastSyncMs + UNLOCK_SYNC_INTERVAL_MS)) {
-      broadcastSync();
-    }
+  if (welcomeActive && timeReached(now, welcomeStartMs + WELCOME_DURATION_MS)) {
+    welcomeActive = false;
+    queueSyncBurst(2, 90);
   }
 
   if (canPulseActive) {
     if (timeReached(now, canPulseStartMs + 2200)) {
       canPulseActive = false;
-      broadcastSync();
-    } else if (timeReached(now, lastSyncMs + PULSE_SYNC_INTERVAL_MS)) {
+      queueSyncBurst(2, 90);
+    } else if (timeReached(now, lastSyncMs + 50UL)) {
       broadcastSync();
     }
   }
 
-  float blueDuty  = readPwmDuty(PIN_BLUE_SENSE);
-  float amberDuty = readPwmDuty(PIN_AMBER_SENSE);
-  float oemDimmer = max(blueDuty, amberDuty);
+  updatePwmCache(now);
+  handleComandWheel(cachedOemCode, now);
 
-  uint8_t oemCode = 0;
-  if (oemDimmer >= 0.03f) {
-    if (blueDuty > 0.08f && amberDuty > 0.08f) oemCode = 3;
-    else if (amberDuty >= blueDuty) oemCode = 1;
-    else oemCode = 2;
-  }
-  handleComandWheel(oemCode, now);
-
-  if (timeReached(now, lastSyncMs + SYNC_HEARTBEAT_MS)) {
+  serviceSyncBurst(now);
+  if (burstRemaining == 0 && timeReached(now, lastSyncMs + SYNC_HEARTBEAT_MS)) {
     broadcastSync();
   }
 
-  if (oemDimmer < 0.03f && !canPulseActive) {
+  if (cachedOemDimmer < 0.03f && !canPulseActive && !welcomeActive) {
     strip.clear();
     strip.show();
     delay(20);
@@ -788,7 +858,7 @@ void loop() {
   }
 
   uint8_t r = 0, g = 0, b = 0, w = 0;
-  float dimmer = max(oemDimmer, 0.25f);
+  float dimmer = max(cachedOemDimmer, 0.25f);
 
   if (canPulseActive) {
     float t = (float)(now - canPulseStartMs);
@@ -798,26 +868,26 @@ void loop() {
     g = clampU8((int)(pulseG * scale));
     b = clampU8((int)(pulseB * scale));
     w = clampU8((int)(pulseW * scale));
-  } else if (state.mode == 0) {
-    float oemFade = oemDimmer * bootFade;
-    if (oemCode == 3)      { r = 0; g = 0; b = clampU8((int)(25 * oemFade)); w = clampU8((int)(255 * oemFade)); }
-    else if (oemCode == 1) { r = clampU8((int)(255 * oemFade)); g = clampU8((int)(85 * oemFade)); b = 0; w = clampU8((int)(15 * oemFade)); }
-    else                   { r = 0; g = clampU8((int)(135 * oemFade)); b = clampU8((int)(255 * oemFade)); w = clampU8((int)(55 * oemFade)); }
-  } else if (unlockWaveActive) {
-    float scale = (state.masterBright / 255.0f) * unlockConsoleEnv * oemDimmer * bootFade;
+  } else if (welcomeActive) {
+    float scale = (state.masterBright / 255.0f) * welcomeConsoleEnv * dimmer * bootFade;
     r = clampU8((int)(UNLOCK_R * scale));
     g = clampU8((int)(UNLOCK_G * scale));
     b = clampU8((int)(UNLOCK_B * scale));
     w = clampU8((int)(UNLOCK_W * scale));
+  } else if (state.mode == 0) {
+    float oemFade = cachedOemDimmer * bootFade;
+    if (cachedOemCode == 3)      { r = 0; g = 0; b = clampU8((int)(25 * oemFade)); w = clampU8((int)(255 * oemFade)); }
+    else if (cachedOemCode == 1) { r = clampU8((int)(255 * oemFade)); g = clampU8((int)(85 * oemFade)); b = 0; w = clampU8((int)(15 * oemFade)); }
+    else                         { r = 0; g = clampU8((int)(135 * oemFade)); b = clampU8((int)(255 * oemFade)); w = clampU8((int)(55 * oemFade)); }
   } else {
-    float scale = (state.masterBright / 255.0f) * oemDimmer * bootFade;
+    float scale = (state.masterBright / 255.0f) * dimmer * bootFade;
     r = clampU8((int)(state.r1 * scale));
     g = clampU8((int)(state.g1 * scale));
     b = clampU8((int)(state.b1 * scale));
     w = clampU8((int)(state.w1 * scale));
   }
 
-  float wfScale = (state.mode == 0 || unlockWaveActive || canPulseActive) ? 1.0f : (state.waterfallLvl / 100.0f);
+  float wfScale = (state.mode == 0 || welcomeActive || canPulseActive) ? 1.0f : (state.waterfallLvl / 100.0f);
   for (int i = 0; i < WATERFALL_LEDS; i++) {
     strip.setPixelColor(i, strip.Color(clampU8((int)(r * wfScale)), clampU8((int)(g * wfScale)), clampU8((int)(b * wfScale)), clampU8((int)(w * wfScale))));
   }
