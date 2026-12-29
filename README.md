@@ -1,4 +1,4 @@
-# Mercedes multi-zone ambient lighting controller
+# Mercedes Multi-Zone Ambient Lighting Controller
 
 An OEM+ addressable RGBW ambient lighting system for pre-facelift Mercedes-Benz C-Class (W205, 2014–2018) cars with the factory three-colour ambient lighting. It uses an ESP32-C3 master, four door nodes and SK6812-NW RGBW LEDs. It reuses the car's existing three-pin ambient wiring and the existing light guides.
 
@@ -6,7 +6,7 @@ An OEM+ addressable RGBW ambient lighting system for pre-facelift Mercedes-Benz 
 
 ---
 
-## 1. What it does
+## 1. What it Does
 
 - **OEM follow.** Reproduces the car's stock lighting: neutral white, amber and ice. Brightness follows the car's dimmer, in six equal steps. The stock colour cycle still works on the dial.
 - **Custom mode.** Six steps clockwise within 5 seconds switch to custom. Six steps anticlockwise within 5 seconds switch back to OEM. In custom, the dial cycles through 42 built-in presets in either direction.
@@ -19,7 +19,7 @@ An OEM+ addressable RGBW ambient lighting system for pre-facelift Mercedes-Benz 
 
 ---
 
-## 2. How it works
+## 2. How It Works
 
 The **master** sits in the centre console. It reads the car's lighting controls, drives four footwell LEDs and four console frame LEDs, and sends the full lighting state to the four **door nodes**. The heartbeat is every 250 ms, with faster packets during events.
 
@@ -31,7 +31,7 @@ The master also reads CAN B in listen-only mode for door-open and drive-mode inf
 
 ---
 
-## 3. Power architecture
+## 3. Power Architecture
 
 **Master.** Runs from the switched 12 V (ignition) supply through a 3 A fuse, and a 5.00 V MP1584EN buck. It has a 220 µF capacitor before the buck and a 470 µF capacitor after it. It stays on whenever the ignition is on, whatever the lights are doing. It reads three wires from the original plug: the blue and yellow PWM lines through 15 kΩ / 3.3 kΩ dividers, and the brown car ground through a 10 kΩ / 10 kΩ divider. The brown reading is subtracted from the PWM readings, so a raised car ground can't be read as a signal.
 
@@ -41,9 +41,9 @@ Full schematics and the values still to confirm are in [INSTALL.md](docs/INSTALL
 
 ---
 
-## 4. LED chains
+## 4. LED Chains
 
-**Master chain (8 LEDs, one data line from GPIO 4):**
+**Master Chain (8 LEDs, one data line from GPIO 4):**
 
 | Index | LED | Position |
 | ---: | :--- | :--- |
@@ -58,14 +58,14 @@ Full schematics and the values still to confirm are in [INSTALL.md](docs/INSTALL
 
 The master's data line needs a 330 Ω series resistor, and a level shifter is recommended (see [INSTALL.md](docs/INSTALL.md)). Long runs between footwells need a power feed of its own, as covered in [INSTALL.md](docs/INSTALL.md).
 
-**Door chains:**
+**Door Chains:**
 
 - Front doors: strip, handle, pocket.
 - Rear doors: strip, handle.
 
 ---
 
-## 5. Parts changes from the previous design
+## 5. Parts Changes From Previous Design
 
 - **Remove** the input diodes and bulk capacitor from the master's PWM path. The master is powered from the switched 12 V tap instead.
 - **Add** the 3 A fuse holder and fuse for the master, and the 220 µF input capacitor.
@@ -92,7 +92,7 @@ The full bill of materials is in [INSTALL.md](docs/INSTALL.md), section 2.
 
 ---
 
-## 7. Open items
+## 7. Open Items
 
 - Confirm the DCM's overcurrent threshold against the NTC inrush (about 1.2 A at first charge), and the NTC's energy rating ([INSTALL.md](docs/INSTALL.md), section 3.4).
 - Test 3.3 V data on every chain first. Fit a level shifter only on a chain that fails.
@@ -107,15 +107,15 @@ The full bill of materials is in [INSTALL.md](docs/INSTALL.md), section 2.
 
 ---
 
-## 8. Repo status & caveats
+## 8. Information & Caveats
 
-- **Rotate `AP_PASSWORD` before publishing:** Change `AP_PASSWORD` in `firmware/master/master.ino` (at least 8 characters) before sharing the repository publicly.
-- **Unverified hardware values:** W205 CAN IDs (`0x236`, `0x240`), door bits, drive-mode colours, OEM duty/colour tables, and rear-door RF loss are provisional until verified on a car.
+- **Rotate `AP_PASSWORD` before flashing:** Change `AP_PASSWORD` in `firmware/master/master.ino` (at least 8 characters consisting of UPPER_CASE, lower_case and numbers).
+- **Unverified hardware values:** W205 CAN IDs (`0x236`, `0x240`), door bits, drive-mode colours, OEM duty/colour tables, and rear-door RF loss are provisional until verified on car.
 - **Browser simulator:** Place the standalone simulator at `tools/sim.html` so newcomers can test dial rules, timings, NVS persistence, CAN gating, and fallback behaviour without hardware.
 
 ---
 
-## 9. Repository layout
+## 9. Repository Layout
 
 ```text
 mb-ambient/
@@ -139,3 +139,4 @@ mb-ambient/
 │               └── mbambient_common.h shared protocol, calibration and colour helpers
 └── tools/
     └── sim.html                       optional standalone browser simulator
+```
