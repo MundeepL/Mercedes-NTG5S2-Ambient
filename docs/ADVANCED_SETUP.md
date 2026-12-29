@@ -1,6 +1,6 @@
 # Advanced setup: read-only CAN B
 
-The CAN tap is optional. Without it, the system still works fully: dial, OEM follow, custom presets, mode switch and the doors. What it adds is door ajar and drive-mode changes.
+The CAN tap is optional. Without it, the system still works fully: dial, OEM follow, custom presets, mode switch and the doors. What it adds is open door courtesy lighting (lights the associated footwell and door ambient lighting when the associated door is opened) and illuminating the ambient lighting as the user makes DYNAMIC SELECT changes (lighting pulses purple for Individual, green for Eco, blue for Comfort, etc.).
 
 The tap is **read-only**. The master listens and never transmits.
 
