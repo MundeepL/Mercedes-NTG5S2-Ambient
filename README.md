@@ -12,10 +12,10 @@ An OEM+ addressable RGBW ambient lighting system for pre-facelift Mercedes-Benz 
 - **Custom mode.** Six steps clockwise within 5 seconds switch to custom. Six steps anticlockwise within 5 seconds switch back to OEM. In custom, the dial cycles through 42 built-in presets in either direction.
 - **Animations.** Presets can be static, wave or drift.
 - **Mode switch.** A wave of light plays as an indicator for the change OEM<->custom.
-- **Door ajar.** In custom mode, the LEDs of an open door, and its footwell, dim their coloured channels and add a courtesy colour, then fade back. Other doors are unaffected.
-- **Drive-mode change.** Optional and not yet verified. In custom mode, when the drive mode changes, the lights ramp up, hold and ramp back down.
+- **Open door courtesy lighting.** Optional and not yet verified. In custom mode, the LEDs of an open door brighten to improve visibility for entering/exiting the vehicle. Upon door closure this fades back to the prior state. Other doors are unaffected.
+- **DYNAMIC SELECT change.** Optional and not yet verified. In custom mode, when the drive mode changes, the lights ramp up, hold and ramp back down.
 - **Fallback.** A door node that receives no packet from the master for 2000 ms reverts to OEM follow, so the car behaves as it does from the factory.
-- **Standalone.** Once installed, the system works without a phone. A phone is only needed for the optional web UI.
+- **Standalone.** Once installed, the system works without a mobile device/web browser. A mobile device is only needed for the optional web UI.
 
 ---
 
