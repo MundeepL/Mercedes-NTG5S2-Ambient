@@ -10,6 +10,20 @@ This guide walks through bench-preparing, wiring, and testing the five ESP32-C3 
 ## 2. Build the Five Perf-Board Carrier Nodes
 Prepare **1× console master** (`master.ino`) and **4× door modules** (`slaves.ino`). On each door board, uncomment a single `#define` flag (`DOOR_FL`, `DOOR_FR`, `DOOR_RL`, or `DOOR_RR`) before flashing on the bench so the door trims never need reopening later.
 
+### Master Wiring Diagram
+```text
+Front-Left Fusebox (Switched 12V Tap, 3A–5A fuse) ──> Buck IN+
+Chassis Ground Bolt (FL Kick Panel) ────────────────> Buck IN-
+
+OEM Ambient Plug (Sense Only - <0.8 mA load):
+ ├─ Blue   (+12V PWM) ──[15 kΩ]──┬──[3.3 kΩ]── GND ──> GPIO 2
+ ├─ Yellow (+12V PWM) ──[15 kΩ]──┬──[3.3 kΩ]── GND ──> GPIO 3
+ └─ Brown  (OEM GND)  ───────────────────────────────> Common GND (tie to Buck GND)
+
+Buck OUT (5.00V) ──┬──[470 µF 16V]──> ESP32 5V
+                   └──> Star 5V Power to LED0–LED7
+```
+### Slaves Wiring Diagram
 ```text
 Factory 3-Pin Plug (Brown = GND, Blue & Yellow = +12 V PWM)
  ├─ Blue   (+12 V PWM) ──┬──[15 kΩ]──┬──[3.3 kΩ]── GND  (to GPIO 2)
