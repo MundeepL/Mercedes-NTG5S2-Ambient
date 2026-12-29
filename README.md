@@ -21,13 +21,13 @@ An OEM+ addressable RGBW ambient lighting system for pre-facelift Mercedes-Benz 
 
 ## 2. How It Works
 
-The **master** sits in the centre console. It reads the car's lighting controls, drives four footwell LEDs and four console frame LEDs, and sends the full lighting state to the four **door nodes**. The heartbeat is every 250 ms, with faster packets during events.
+The **master** sits in the front passenger footwell. It reads the car's lighting controls, drives four footwell LEDs and four console frame LEDs, and sends the full lighting state to the four **door nodes**. The heartbeat is every 250 ms, with faster packets during events.
 
 Each **door node** drives its own strip, handle and (on front doors) pocket LEDs. It takes no input from the car or the user. It follows the master's state, and falls back to OEM on its own if the master goes quiet.
 
-At car level 0 (no PWM signal) the master's LEDs switch off, and the door nodes are dead.
+At car level 0 (no PWM signal) the master's LEDs switch off, and the door nodes are unpowered.
 
-The master also reads CAN B in listen-only mode for door-open and drive-mode information. This is optional and provisional until verified on a car.
+The master also reads CAN B in listen-only mode for door-open and DYNAMIC SELECT information. This is optional and provisional until verified on a car.
 
 ---
 
