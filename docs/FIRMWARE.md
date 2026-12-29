@@ -1,4 +1,4 @@
-# Firmware reference
+# Firmware Reference
 
 This document describes how the firmware works, the 30-byte `SyncPacket`, timings, calibration constants, and the tuner HTTP API.
 
@@ -32,7 +32,7 @@ Offsets 0–29 match `mbambient_common.h` (little-endian `eventElapsedMs` at 24�
 
 ---
 
-## 4. Modes and brightness
+## 4. Modes and Brightness
 
 - **OEM (`mode = 0`):** follows stock colour and dimmer level; sliders do not apply.
 - **Custom (`mode = 1`):** applies preset/animation, `masterBright`, zone slider, and `oemLevelBrightness()`.
@@ -40,13 +40,13 @@ Offsets 0–29 match `mbambient_common.h` (little-endian `eventElapsedMs` at 24�
 
 ---
 
-## 5. Animations (custom mode only)
+## 5. Animations (Custom Mode Only)
 
 Static (`0`), Wave (`2`), and Drift (`3`, fixed 4 s period with rear quarter-cycle lag) share the master's extrapolated `syncMs` clock.
 
 ---
 
-## 6. Events and door ajar
+## 6. Events and Door Ajar
 
 - `EV_MODE_SWITCH` (3.2 s `sin²` champagne breath).
 - `EV_DRIVE` (300 ms smoothstep up, 5 s hold, 300 ms smoothstep down; ignored during mode switch; first-seen CAN byte suppressed).
@@ -66,32 +66,32 @@ Heartbeat 250 ms, event sync 40 ms, bursts 2–3 copies, door fallback 2000 ms, 
 
 ---
 
-## 9. Link budget and packet loss
+## 9. Link Budget and Packet Loss
 
 TX power 78 qdBm (19.5 dBm), PHY rate 6 Mbps, master modem sleep off, door modem sleep configurable (`DOOR_MODEM_SLEEP`).
 
 ---
 
-## 10. Failure behaviour
+## 10. Failure Behaviour
 
 Level 0 clears/powers off nodes; 2000 ms loss triggers OEM fallback; master freeze holds last LED frame; tuner idles out after 5 min.
 
 ---
 
-## 11. Loop order
+## 11. Loop Order
 
 Master: watchdog → CAN → tuner → pending NVS save → events → OEM PWM → dial → bursts/heartbeat → footwell blend → level-0 guard → render.  
 Door: watchdog → packet copy → OEM PWM → link/event/clock → door blend → base/event/ajar/trims → render.
 
 ---
 
-## 12. Naming conventions
+## 12. Naming Conventions
 
 `UPPER_SNAKE_CASE` constants, `lowerCamelCase` variables, `UpperCamelCase` types, en-GB spelling.
 
 ---
 
-## 13. Calibration reference
+## 13. Calibration Reference
 
 Key constants in `mbambient_common.h` and sketches:
 - `PWM_WINDOW_US`, `OEM_OFF_DUTY`, `OEM_CHANNEL_ON_DUTY`, `PWM_FLOOR_MV`, `PWM_FLAT_MV`, `GROUND_SENSE_SCALE`
@@ -107,6 +107,6 @@ Key constants in `mbambient_common.h` and sketches:
 
 ---
 
-## 15. Known limitations and open items
+## 15. Known Limitations and Open Items
 
 Unverified car CAN/OEM values, no door-to-master packet counter, `driveMode` ignored during `modeSwitchActive`, global wave parameters.
