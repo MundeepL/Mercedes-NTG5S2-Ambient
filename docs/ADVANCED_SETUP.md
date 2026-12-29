@@ -1,4 +1,4 @@
-# Advanced setup: read-only CAN B
+# Advanced Setup: Read-Only CAN B
 
 The CAN tap is optional. Without it, the system still works fully: dial, OEM follow, custom presets, mode switch and the doors. What it adds is open door courtesy lighting (lights the associated footwell and door ambient lighting when the associated door is opened) and illuminating the ambient lighting as the user makes DYNAMIC SELECT changes (lighting pulses purple for Individual, green for Eco, blue for Comfort, etc.).
 
@@ -8,7 +8,7 @@ Status: **not yet verified on a car.** The CAN IDs, door bits and drive-mode val
 
 ---
 
-## 1. What the CAN tap provides
+## 1. What the CAN Tap Provides
 
 | Feature | Source | Status |
 | :--- | :--- | :--- |
@@ -38,7 +38,7 @@ Notes:
 
 ---
 
-## 3. Confirming the door bits
+## 3. Confirming the Door Bits
 
 Door ajar is decoded from one byte of frame `0x236`. The byte and bit positions are provisional, and in `pollCan()` the code assumes:
 
@@ -65,7 +65,7 @@ If the wrong byte or bit changes, adjust `pollCan()` in `master.ino`, reflash th
 
 ---
 
-## 4. Confirming the drive-mode values
+## 4. Confirming the DYNAMIC SELECT values
 
 1. Enter custom mode.
 2. Change drive mode in the car.
@@ -86,7 +86,7 @@ These colours are placeholders. Replace them with the design you want for each m
 
 ---
 
-## 5. Limits and behaviour
+## 5. Limits and Behaviour
 
 - A drive-mode change during a mode switch is ignored.
 - Door ajar only acts in custom mode.
