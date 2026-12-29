@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MB Ambient</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f4f4f5; --surface: #ffffff; --text: #18181b; --muted: #6b7280;
+    --accent: #2563eb; --accent-text: #ffffff; --border: #d4d4d8; --warn: #b45309; --bad: #b91c1c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1115; --surface: #1a1d24; --text: #f3f4f6; --muted: #9ca3af;
+      --accent: #3b82f6; --accent-text: #ffffff; --border: #2d323c; --warn: #fbbf24; --bad: #f87171;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: env(safe-area-inset-top, 0) 0 env(safe-area-inset-bottom, 0);
+    font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+  }
+  header {
+    position: sticky; top: 0; z-index: 1;
+    background: var(--surface); border-bottom: 1px solid var(--border);
+    padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  h1 { font-size: 18px; margin: 0; }
+  main { max-width: 640px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+  section { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+  section h2 { font-size: 15px; margin: 0 0 12px; }
+  .badge { font-size: 13px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }
+  .badge.custom { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  .badge.offline { color: var(--bad); border-color: var(--bad); }
+  .banner { display: none; padding: 10px 12px; border-radius: 8px; background: transparent; border: 1px solid var(--bad); color: var(--bad); font-size: 14px; }
+  .banner.show { display: block; }
+  .segmented { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  .segmented button { border: 0; padding: 12px; background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+  .segmented button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
+  .presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .presets button {
+    text-align: left; padding: 10px; border-radius: 8px; border: 1px solid var(--border);
+    background: transparent; color: var(--text); font: inherit; font-size: 14px; cursor: pointer; min-height: 44px;
+  }
+  .presets button[aria-pressed="true"] { border: 2px solid var(--accent); }
+  .presets .swatch { display: block; height: 8px; border-radius: 4px; margin-bottom: 6px; }
+  .presets small { color: var(--muted); font-size: 12px; }
+  .group { font-size: 13px; color: var(--muted); margin: 14px 0 6px; }
+  .group:first-of-type { margin-top: 0; }
+  .slider { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin-bottom: 14px; align-items: center; }
+  .slider label { font-size: 15px; }
+  .slider output { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 14px; }
+  .slider input { grid-column: 1 / -1; width: 100%; height: 32px; }
+  .note { font-size: 13px; color: var(--muted); margin: 8px 0 0; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0; font-size: 15px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; font-variant-numeric: tabular-nums; }
+  dd.warn { color: var(--warn); }
+  button.action {
+    padding: 12px 16px; border-radius: 10px; border: 1px solid var(--border);
+    background: transparent; color: var(--text); font: inherit; cursor: pointer; min-height: 44px;
+  }
+  button.action.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>MB Ambient</h1>
+  <span id="modeBadge" class="badge" aria-live="polite">Connecting…</span>
+</header>
+
+<main>
+  <div id="banner" class="banner" role="alert">
+    Connection lost. The tuner closes after 5 minutes without use. Turn the dial six steps clockwise to reopen it, then reload this page.
+  </div>
+
+  <section aria-labelledby="modeTitle">
+    <h2 id="modeTitle">Mode</h2>
+    <div class="segmented" role="group" aria-label="Mode">
+      <button id="modeOem" type="button" aria-pressed="false">OEM</button>
+      <button id="modeCustom" type="button" aria-pressed="false">Custom</button>
+    </div>
+    <p class="note">OEM follows the car's own lighting. Custom shows the preset below.</p>
+  </section>
+
+  <section aria-labelledby="presetTitle">
+    <h2 id="presetTitle">Preset</h2>
+    <div id="presetGroups"></div>
+    <p class="note">Choosing a preset switches to Custom. Presets are fixed in the firmware. The chosen preset is saved after 1.5 seconds.</p>
+  </section>
+
+  <section aria-labelledby="brightTitle">
+    <h2 id="brightTitle">Brightness</h2>
+    <div class="slider">
+      <label for="masterBright">Overall</label><output id="masterBrightOut"></output>
+      <input id="masterBright" type="range" min="0" max="255" step="1">
+    </div>
+    <div class="slider">
+      <label for="consoleLvl">Centre console</label><output id="consoleLvlOut"></output>
+      <input id="consoleLvl" type="range" min="0" max="100" step="1">
+    </div>
+    <div class="slider">
+      <label for="doorLvl">Doors</label><output id="doorLvlOut"></output>
+      <input id="doorLvl" type="range" min="0" max="100" step="1">
+    </div>
+    <div class="slider">
+      <label for="footwellLvl">Footwells</label><output id="footwellLvlOut"></output>
+      <input id="footwellLvl" type="range" min="0" max="100" step="1">
+    </div>
+    <p class="note">Brightness is kept in RAM only and is not saved to flash. It returns to the defaults after the car is switched off. Sliders only apply in Custom mode.</p>
+  </section>
+
+  <section aria-labelledby="carTitle">
+    <h2 id="carTitle">Car readings</h2>
+    <dl>
+      <dt>Car level</dt><dd id="carLevel">—</dd>
+      <dt>Brightness</dt><dd id="carBright">—</dd>
+      <dt>Stock colour</dt><dd id="carCode">—</dd>
+      <dt>Blue line</dt><dd id="carBlue">—</dd>
+      <dt>Amber line</dt><dd id="carAmber">—</dd>
+      <dt>Ground offset</dt><dd id="carGround">—</dd>
+      <dt>Window</dt><dd id="carWindow">—</dd>
+    </dl>
+    <p id="freqWarn" class="note warn hidden"></p>
+  </section>
+
+  <section aria-labelledby="canTitle">
+    <h2 id="canTitle">CAN log</h2>
+    <div class="row">
+      <button id="canRefresh" class="action" type="button">Refresh</button>
+      <span id="canStatus" class="note"></span>
+    </div>
+    <div style="overflow-x:auto; margin-top:12px">
+      <table>
+        <thead><tr><th>ID</th><th>Age (ms)</th><th>Data</th></tr></thead>
+        <tbody id="canRows"></tbody>
+      </table>
+    </div>
+    <p class="note">Used to confirm door bits and drive-mode values. Frame IDs are provisional until verified on the car.</p>
+  </section>
+
+  <section aria-labelledby="tunerTitle">
+    <h2 id="tunerTitle">Tuner</h2>
+    <div class="row">
+      <button id="closeTuner" class="action" type="button">Close tuner</button>
+    </div>
+    <p class="note">The tuner closes after 5 minutes without use, and whenever the car returns to OEM. Colours, animations and calibration are changed in the firmware, not here.</p>
+  </section>
+</main>
+
+<script>
+"use strict";
+
+const STATE_POLL_MS = 2000;
+const OEM_POLL_MS = 1000;
+const SLIDER_SEND_MS = 300;
+const PRESET_SAVE_HOLD_MS = 1500;
+const MIN_CYCLES_PER_WINDOW = 4;
+const CODE_NAMES = { 0: "None (lights off)", 1: "Amber", 2: "Ice", 3: "Neutral" };
+const ANIM_NAMES = { 0: "Static", 2: "Wave", 3: "Drift" };
+
+const el = (id) => document.getElementById(id);
+let presets = [];
+let state = null;
+let online = true;
+const sliderTimers = {};
+
+async function api(path, options) {
+  const response = await fetch(path, options);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
+}
+
+function setOnline(isOnline) {
+  online = isOnline;
+  el("banner").classList.toggle("show", !isOnline);
+  if (!isOnline) {
+    el("modeBadge").textContent = "Offline";
+    el("modeBadge").classList.add("offline");
+  } else {
+    el("modeBadge").classList.remove("offline");
+  }
+}
+
+function swatchFor(preset) {
+  const a = `rgb(${preset.r1}, ${preset.g1}, ${preset.b1})`;
+  const b = `rgb(${preset.r2}, ${preset.g2}, ${preset.b2})`;
+  return preset.anim === 0 ? a : `linear-gradient(90deg, ${a}, ${b})`;
+}
+
+function renderPresets() {
+  const container = el("presetGroups");
+  container.textContent = "";
+  const groups = [
+    { title: "Static colours", from: 0, to: 31 },
+    { title: "Colour worlds", from: 32, to: 41 },
+  ];
+  for (const group of groups) {
+    const heading = document.createElement("div");
+    heading.className = "group";
+    heading.textContent = group.title;
+    container.appendChild(heading);
+
+    const grid = document.createElement("div");
+    grid.className = "presets";
+    for (let i = group.from; i <= group.to && i < presets.length; i++) {
+      const p = presets[i];
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.index = String(i);
+      button.setAttribute("aria-pressed", "false");
+      const swatch = document.createElement("span");
+      swatch.className = "swatch";
+      swatch.style.background = swatchFor(p);
+      const name = document.createElement("span");
+      name.textContent = p.name;
+      const sub = document.createElement("small");
+      sub.textContent = ANIM_NAMES[p.anim] || "";
+      button.append(swatch, name, document.createElement("br"), sub);
+      button.addEventListener("click", () => choosePreset(i));
+      grid.appendChild(button);
+    }
+    container.appendChild(grid);
+  }
+}
+
+function markPreset(index) {
+  for (const button of document.querySelectorAll("#presetGroups button")) {
+    button.setAttribute("aria-pressed", String(Number(button.dataset.index) === index));
+  }
+}
+
+function applyStateToUi(s) {
+  state = s;
+  const custom = s.mode === 1;
+  el("modeBadge").textContent = custom ? "Custom" : "OEM";
+  el("modeBadge").classList.toggle("custom", custom);
+  el("modeOem").setAttribute("aria-pressed", String(!custom));
+  el("modeCustom").setAttribute("aria-pressed", String(custom));
+  markPreset(s.presetIdx);
+
+  for (const key of ["masterBright", "consoleLvl", "doorLvl", "footwellLvl"]) {
+    const input = el(key);
+    if (document.activeElement !== input && !sliderTimers[key]) {
+      input.value = s[key];
+    }
+    el(`${key}Out`).textContent = key === "masterBright"
+      ? `${Math.round((s[key] / 255) * 100)} %`
+      : `${s[key]} %`;
+  }
+}
+
+async function loadState() {
+  try {
+    applyStateToUi(await api("/api/state"));
+    setOnline(true);
+  } catch (error) {
+    setOnline(false);
+  }
+}
+
+async function postState(body) {
+  try {
+    applyStateToUi(await api("/api/state", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }));
+    setOnline(true);
+  } catch (error) {
+    setOnline(false);
+  }
+}
+
+function chooseMode(mode) {
+  postState({ mode });
+}
+
+function choosePreset(index) {
+  markPreset(index);
+  postState({ presetIdx: index });
+}
+
+function bindSlider(key) {
+  const input = el(key);
+  input.addEventListener("input", () => {
+    el(`${key}Out`).textContent = key === "masterBright"
+      ? `${Math.round((input.value / 255) * 100)} %`
+      : `${input.value} %`;
+    clearTimeout(sliderTimers[key]);
+    sliderTimers[key] = setTimeout(() => {
+      delete sliderTimers[key];
+      postState({ [key]: Number(input.value) });
+    }, SLIDER_SEND_MS);
+  });
+}
+
+function formatHz(hz) {
+  return hz > 0 ? `${hz.toFixed(0)} Hz` : "no signal";
+}
+
+function formatDuty(duty) {
+  return `${Math.round(duty * 100)} %`;
+}
+
+async function loadOem() {
+  try {
+    const o = await api("/api/oem");
+    el("carLevel").textContent = String(o.level);
+    el("carBright").textContent = `${Math.round(o.brightness * 100)} %`;
+    el("carCode").textContent = CODE_NAMES[o.code] || String(o.code);
+    el("carBlue").textContent = `${formatDuty(o.blueDuty)}, ${formatHz(o.blueHz)}`;
+    el("carAmber").textContent = `${formatDuty(o.amberDuty)}, ${formatHz(o.amberHz)}`;
+    el("carGround").textContent = `${Math.round(o.groundOffsetMv)} mV`;
+    const windowUs = Number(o.windowUs);
+    el("carWindow").textContent = Number.isFinite(windowUs) && windowUs > 0
+      ? `${(windowUs / 1000).toFixed(1)} ms`
+      : "—";
+
+    const lowest = Math.min(
+      o.blueHz > 0 ? o.blueHz : Infinity,
+      o.amberHz > 0 ? o.amberHz : Infinity
+    );
+    const cyclesPerWindow = (lowest === Infinity || !Number.isFinite(windowUs) || windowUs <= 0)
+      ? null
+      : (lowest * windowUs) / 1e6;
+    const warn = el("freqWarn");
+    if (cyclesPerWindow !== null && cyclesPerWindow < MIN_CYCLES_PER_WINDOW) {
+      warn.textContent = `Only about ${cyclesPerWindow.toFixed(1)} PWM cycles fit in the window. Brightness readings may be wrong. Lengthen PWM_WINDOW_US in the firmware (see INSTALL.md, section 10.2).`;
+      warn.classList.remove("hidden");
+    } else {
+      warn.classList.add("hidden");
+    }
+    setOnline(true);
+  } catch (error) {
+    setOnline(false);
+  }
+}
+
+function renderCanRows(frames) {
+  const body = el("canRows");
+  body.textContent = "";
+  if (!frames || frames.length === 0) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 3;
+    cell.textContent = "No frames yet.";
+    row.appendChild(cell);
+    body.appendChild(row);
+    return;
+  }
+  for (const f of frames) {
+    const row = document.createElement("tr");
+    for (const value of [f.id, String(f.msAgo), f.data.trim()]) {
+      const cell = document.createElement("td");
+      cell.textContent = value;
+      row.appendChild(cell);
+    }
+    body.appendChild(row);
+  }
+}
+
+async function loadCan() {
+  try {
+    const data = await api("/api/can-log");
+    el("canStatus").textContent = data.canReady ? "CAN ready" : "CAN not ready";
+    renderCanRows(data.frames);
+    setOnline(true);
+  } catch (error) {
+    el("canStatus").textContent = "Could not read the log.";
+    setOnline(false);
+  }
+}
+
+async function closeTuner() {
+  try {
+    await api("/api/wifi-close", { method: "POST" });
+  } catch (error) {
+    /* the tuner closes mid-request, so a dropped response is expected */
+  }
+  setOnline(false);
+  el("banner").firstChild.textContent = "The tuner is closed. Turn the dial six steps clockwise to reopen it.";
+}
+
+async function init() {
+  try {
+    presets = await api("/api/presets").then((d) => d.presets);
+    renderPresets();
+  } catch (error) {
+    setOnline(false);
+  }
+
+  el("modeOem").addEventListener("click", () => chooseMode(0));
+  el("modeCustom").addEventListener("click", () => chooseMode(1));
+  for (const key of ["masterBright", "consoleLvl", "doorLvl", "footwellLvl"]) bindSlider(key);
+  el("canRefresh").addEventListener("click", loadCan);
+  el("closeTuner").addEventListener("click", closeTuner);
+
+  await loadState();
+  await loadOem();
+  await loadCan();
+  setInterval(loadState, STATE_POLL_MS);
+  setInterval(loadOem, OEM_POLL_MS);
+}
+
+init();
+</script>
+</body>
+</html>

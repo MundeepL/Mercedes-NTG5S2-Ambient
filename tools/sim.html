@@ -1,0 +1,944 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MB Ambient — W205 Bench Simulator</title>
+<style>
+  :root {
+    --bg: #0b0d12;
+    --panel: #131720;
+    --panel-2: #1a202c;
+    --border: #2a3242;
+    --text: #eef2f7;
+    --muted: #93a0b4;
+    --accent: #3b82f6;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --bad: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+  }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 12px 18px; background: var(--panel); border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; z-index: 20;
+  }
+  header h1 { margin: 0; font-size: 16px; }
+  .header-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
+  .pill { padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font-variant-numeric: tabular-nums; }
+  .pill.ok { border-color: rgba(34,197,94,.5); color: #86efac; }
+  .pill.warn { border-color: rgba(245,158,11,.5); color: #fcd34d; }
+  .pill.bad { border-color: rgba(239,68,68,.5); color: #fca5a5; }
+
+  .tabs { display: flex; gap: 6px; }
+  .tabs button {
+    padding: 7px 14px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--panel-2); color: var(--text); cursor: pointer; font: inherit;
+  }
+  .tabs button[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+  .layout {
+    display: grid; grid-template-columns: minmax(340px, 1.35fr) minmax(320px, 1fr);
+    gap: 14px; padding: 14px; max-width: 1500px; margin: 0 auto;
+  }
+  @media (max-width: 1050px) { .layout { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+  }
+  .card h2 { margin: 0 0 10px; font-size: 14px; color: #cbd5e1; display: flex; justify-content: space-between; align-items: center; }
+  .stack { display: grid; gap: 14px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+
+  button {
+    padding: 7px 11px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--panel-2); color: var(--text); cursor: pointer; font: inherit; font-size: 13px;
+  }
+  button:hover { border-color: #4b5a75; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { background: rgba(239,68,68,.16); border-color: rgba(239,68,68,.5); color: #fecaca; }
+  button.active { outline: 2px solid var(--accent); }
+  select, input[type="range"] { accent-color: var(--accent); }
+  select {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 8px; font: inherit;
+  }
+  label.ctrl { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+  label.ctrl span { display: flex; justify-content: space-between; color: var(--text); font-variant-numeric: tabular-nums; }
+
+  /* Cabin diagram */
+  .cabin {
+    position: relative;
+    background: radial-gradient(circle at 50% 45%, #1c2433 0%, #0e131b 75%);
+    border: 2px solid #2e384b;
+    border-radius: 56px;
+    padding: 18px;
+    display: grid;
+    grid-template-columns: 92px 1fr 92px;
+    grid-template-rows: auto auto auto;
+    gap: 12px;
+    min-height: 460px;
+  }
+  .door-box {
+    background: rgba(15, 20, 29, 0.85);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11px;
+  }
+  .door-box.ajar { border-color: var(--warn); box-shadow: 0 0 0 1px rgba(245,158,11,.45); }
+  .door-box.fallback { border-style: dashed; }
+  .door-fl { grid-column: 1; grid-row: 1; }
+  .door-fr { grid-column: 3; grid-row: 1; }
+  .door-rl { grid-column: 1; grid-row: 3; }
+  .door-rr { grid-column: 3; grid-row: 3; }
+  .center-zone {
+    grid-column: 2; grid-row: 1 / 4;
+    display: grid; grid-template-rows: 92px 1fr 92px; gap: 10px;
+  }
+  .foot-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .console-box {
+    border: 1px solid var(--border); border-radius: 14px; padding: 10px;
+    background: rgba(15, 20, 29, 0.8); display: flex; flex-direction: column; gap: 8px; justify-content: center;
+  }
+  .console-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .led {
+    border-radius: 8px; border: 1px solid rgba(255,255,255,.22);
+    padding: 6px 8px; font-size: 11px; font-weight: 600;
+    text-shadow: 0 1px 2px rgba(0,0,0,.85);
+    min-height: 34px; display: flex; flex-direction: column; justify-content: center;
+  }
+  .led small { font-weight: 400; opacity: .88; font-size: 10px; }
+  .led.dead { opacity: .35; filter: grayscale(1); }
+
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+  .hex-dump {
+    background: #0a0d12; border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px; word-break: break-all; color: #93c5fd;
+  }
+  .log-box {
+    background: #0a0d12; border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px; height: 170px; overflow: auto; font-size: 11px;
+  }
+  .log-line { padding: 1px 0; border-bottom: 1px solid rgba(255,255,255,.04); }
+  .tuner-frame {
+    width: 100%; height: 780px; border: 1px solid var(--border); border-radius: 12px; background: #0f1115;
+  }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <div class="row">
+    <h1>MB Ambient Simulator</h1>
+    <div class="tabs" role="tablist">
+      <button id="tabSim" role="tab" aria-selected="true">Bench & Cabin</button>
+      <button id="tabTuner" role="tab" aria-selected="false">Web Tuner (/api/*)</button>
+    </div>
+  </div>
+  <div class="header-meta">
+    <span id="pillMode" class="pill">Mode: OEM</span>
+    <span id="pillLevel" class="pill">Level: 0</span>
+    <span id="pillEvent" class="pill">Event: NONE</span>
+    <span id="pillLink" class="pill ok">Master: TX</span>
+    <span id="pillClock" class="pill">t = 0.0s</span>
+  </div>
+</header>
+
+<main id="viewSim" class="layout">
+  <div class="stack">
+    <section class="card">
+      <h2>
+        <span>W205 Cabin & Node Output</span>
+        <span class="row">
+          <button id="btnPause" type="button">Pause</button>
+          <button id="btnResetFlash" type="button">Clear NVS</button>
+        </span>
+      </h2>
+      <div class="cabin">
+        <div id="doorFL" class="door-box door-fl"></div>
+        <div id="doorFR" class="door-box door-fr"></div>
+        <div class="center-zone">
+          <div class="foot-row">
+            <div id="led0" class="led">FL Footwell</div>
+            <div id="led5" class="led">FR Footwell</div>
+          </div>
+          <div class="console-box">
+            <div style="font-size:11px;color:var(--muted);text-align:center;">Centre Console Frame (Master Chain)</div>
+            <div class="console-grid">
+              <div id="led1" class="led">Console TL</div>
+              <div id="led2" class="led">Console TR</div>
+              <div id="led3" class="led">Console BL</div>
+              <div id="led4" class="led">Console BR</div>
+            </div>
+          </div>
+          <div class="foot-row">
+            <div id="led7" class="led">RL Footwell</div>
+            <div id="led6" class="led">RR Footwell</div>
+          </div>
+        </div>
+        <div id="doorRL" class="door-box door-rl"></div>
+        <div id="doorRR" class="door-box door-rr"></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2><span>SyncPacket (30 bytes, 0xA6) & Telemetry</span><span id="pktStats" class="mono" style="color:var(--muted)"></span></h2>
+      <div id="hexDump" class="hex-dump mono"></div>
+      <div class="log-box mono" id="eventLog" style="margin-top:10px;"></div>
+    </section>
+  </div>
+
+  <div class="stack">
+    <section class="card">
+      <h2><span>COMAND Dial & Mode</span></h2>
+      <div class="row">
+        <button id="dialCW" type="button">Dial +1 (CW)</button>
+        <button id="dialCCW" type="button">Dial -1 (CCW)</button>
+        <button id="dial6CW" class="primary" type="button">6× CW → Custom</button>
+        <button id="dial6CCW" type="button">6× CCW → OEM</button>
+      </div>
+      <div id="dialStatus" class="mono" style="margin-top:8px;color:var(--muted)">Step seq: 0</div>
+    </section>
+
+    <section class="card">
+      <h2><span>Car Dimmer, OEM PWM & Ground Sense</span></h2>
+      <div class="grid-2">
+        <label class="ctrl">
+          <span>Dimmer Level <strong id="lblLevel">0</strong></span>
+          <input id="rngLevel" type="range" min="0" max="6" step="1" value="0">
+        </label>
+        <label class="ctrl">
+          <span>OEM Colour</span>
+          <select id="selOemCode">
+            <option value="0">0: None (off)</option>
+            <option value="1">1: Amber</option>
+            <option value="2">2: Ice</option>
+            <option value="3">3: Neutral</option>
+          </select>
+        </label>
+        <label class="ctrl">
+          <span>Ground Offset (mV) <strong id="lblGround">0</strong></span>
+          <input id="rngGround" type="range" min="0" max="600" step="10" value="0">
+        </label>
+        <label class="ctrl">
+          <span>PWM Freq (Hz) <strong id="lblHz">500</strong></span>
+          <input id="rngHz" type="range" min="150" max="1000" step="25" value="500">
+        </label>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2><span>CAN B Tap (Read-Only: 0x236 & 0x240)</span></h2>
+      <div class="grid-4" style="margin-bottom:10px;">
+        <button id="doorBtnFL" type="button">Door FL</button>
+        <button id="doorBtnFR" type="button">Door FR</button>
+        <button id="doorBtnRL" type="button">Door RL</button>
+        <button id="doorBtnRR" type="button">Door RR</button>
+      </div>
+      <div class="row">
+        <span style="font-size:12px;color:var(--muted)">Drive mode (0x240):</span>
+        <button data-drive="1" type="button">0x01 Green - Eco</button>
+        <button data-drive="2" type="button">0x02 Blue - Comfort</button>
+        <button data-drive="3" type="button">0x03 Orange - Sport</button>
+        <button data-drive="4" type="button">0x04 Red - Sport+</button>
+        <button data-drive="4" type="button">0x05 Purple - individual</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2><span>Radio & Hardware Fault Injection</span></h2>
+      <div class="grid-2">
+        <label class="ctrl">
+          <span>ESP-NOW Packet Drop % <strong id="lblDrop">0%</strong></span>
+          <input id="rngDrop" type="range" min="0" max="95" step="5" value="0">
+        </label>
+        <div class="row" style="align-items:flex-end;">
+          <button id="btnMasterStop" class="danger" type="button">Stop Master TX</button>
+          <button id="btnReopenTuner" type="button">Open Tuner AP</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2><span>Preset & Animation Override</span></h2>
+      <div class="grid-2">
+        <label class="ctrl">
+          <span>Preset (0–41)</span>
+          <select id="selPreset"></select>
+        </label>
+        <label class="ctrl">
+          <span>Wave Speed (0.1–1.0 Hz) <strong id="lblWaveSpeed">5</strong></span>
+          <input id="rngWaveSpeed" type="range" min="1" max="25" step="1" value="5">
+        </label>
+        <label class="ctrl">
+          <span>Wave Depth % <strong id="lblWaveDepth">40%</strong></span>
+          <input id="rngWaveDepth" type="range" min="0" max="100" step="5" value="40">
+        </label>
+        <label class="ctrl">
+          <span>Phase Step <strong id="lblPhaseStep">64</strong></span>
+          <input id="rngPhaseStep" type="range" min="0" max="255" step="1" value="64">
+        </label>
+      </div>
+    </section>
+  </div>
+</main>
+
+<section id="viewTuner" class="hidden" style="max-width:1100px;margin:14px auto;padding:0 14px;">
+  <iframe id="tunerFrame" class="tuner-frame" title="Simulated MB Ambient Web Tuner"></iframe>
+</section>
+
+<script>
+"use strict";
+
+// Shared constants from mbambient_common.h & master.ino / slaves.ino
+const MB_PROTOCOL_MAGIC = 0xA6;
+const MODE_OEM = 0, MODE_CUSTOM = 1;
+const ANIM_STATIC = 0, ANIM_WAVE = 2, ANIM_DRIFT = 3;
+const EV_NONE = 0, EV_MODE_SWITCH = 1, EV_DRIVE = 2;
+const OEM_CODE_NONE = 0, OEM_CODE_AMBER = 1, OEM_CODE_ICE = 2, OEM_CODE_NEUTRAL = 3;
+const MASK_DOOR_FL = 0x01, MASK_DOOR_FR = 0x02, MASK_DOOR_RL = 0x04, MASK_DOOR_RR = 0x08;
+const CORNER_FL = 0, CORNER_FR = 1, CORNER_RL = 2, CORNER_RR = 3;
+
+const OEM_OFF_DUTY = 0.03;
+const OEM_CHANNEL_ON_DUTY = 0.08;
+const PWM_WINDOW_US = 8000;
+const MB_CONFIG_VERSION = 1;
+const AJAR_RAMP_MS = 500;
+const AJAR_COLOUR_DIM_PCT = 20;
+const MODE_SWITCH_DURATION_MS = 3200;
+const DRIVE_RAMP_MS = 300, DRIVE_HOLD_MS = 5000;
+const DRIVE_DURATION_MS = DRIVE_RAMP_MS + DRIVE_HOLD_MS + DRIVE_RAMP_MS;
+const DRIFT_PERIOD_MS = 4000;
+const CHAMPAGNE = { r: 255, g: 140, b: 15, w: 160 };
+const OEM_COL = {
+  [OEM_CODE_AMBER]:   { r: 255, g: 85,  b: 0,   w: 15 },
+  [OEM_CODE_ICE]:     { r: 0,   g: 135, b: 255, w: 55 },
+  [OEM_CODE_NEUTRAL]: { r: 0,   g: 0,   b: 25,  w: 255 },
+};
+const OEM_DUTY_PCT = [0, 17, 33, 50, 67, 83, 100];
+const OEM_BRIGHT_PCT = [0, 10, 28, 46, 64, 82, 100];
+const SYNC_HEARTBEAT_MS = 250, EVENT_SYNC_MS = 40, OEM_FALLBACK_MS = 2000, EVENT_FRESH_MS = 200;
+const SOFT_START_MS = 350, PRESET_SAVE_HOLD_MS = 1500;
+const DIAL_STEPS_TO_SWITCH = 6, DIAL_WINDOW_MS = 5000, DIAL_DEBOUNCE_MS = 150, DIAL_MAX_GAP_MS = 1500;
+const HANDLE_LEVEL_PCT = 100, POCKET_LEVEL_PCT = 100;
+const STORAGE_KEY = "mb_ambient_sim_nvs_v1";
+
+const PRESETS = [
+  ["Pure Red",255,0,0,0,255,0,0,0,0],["Crimson",215,0,35,0,215,0,35,0,0],["Scarlet",255,28,0,0,255,28,0,0,0],
+  ["Coral Red",255,58,18,35,255,58,18,35,0],["Solar Orange",255,85,0,0,255,85,0,0,0],["Classic Amber",255,125,0,0,255,125,0,0,0],
+  ["Marigold",255,165,0,0,255,165,0,0,0],["Golden Yellow",255,205,0,0,255,205,0,0,0],["Lemon",225,255,0,0,225,255,0,0,0],
+  ["Electric Lime",135,255,0,0,135,255,0,0,0],["Pure Green",0,255,0,0,0,255,0,0,0],["Emerald",0,235,75,0,0,235,75,0,0],
+  ["Mint Green",65,245,165,55,65,245,165,55,0],["Turquoise",0,225,205,0,0,225,205,0,0],["Aqua",0,245,245,0,0,245,245,0,0],
+  ["Ice Cyan",70,210,255,65,70,210,255,65,0],["Sky Blue",0,165,255,0,0,165,255,0,0],["Glacier Blue",0,130,235,35,0,130,235,35,0],
+  ["Cobalt",0,85,255,0,0,85,255,0,0],["Royal Blue",0,35,255,0,0,35,255,0,0],["Deep Ocean",0,12,195,0,0,12,195,0,0],
+  ["Indigo",45,0,255,0,45,0,255,0,0],["Electric Violet",105,0,255,0,105,0,255,0,0],["Royal Purple",165,0,255,0,165,0,255,0,0],
+  ["Magenta",235,0,235,0,235,0,235,0,0],["Hot Pink",255,0,170,0,255,0,170,0,0],["Dawn Pink",255,75,145,55,255,75,145,55,0],
+  ["Deep Rose",225,0,90,0,225,0,90,0,0],["Candlelight",255,55,0,140,255,55,0,140,0],["Warm White",255,80,0,180,255,80,0,180,0],
+  ["Neutral White",0,0,0,255,0,0,0,255,0],["Polar Ice White",0,25,95,235,0,25,95,235,0],
+  ["Ocean Blue",0,95,255,0,0,185,255,0,3],["Fire Red",235,10,15,0,255,75,0,0,2],["Purple Sky",115,0,255,0,185,0,215,0,3],
+  ["Dawn Red",225,15,65,0,255,85,25,25,3],["Jungle Green",0,95,28,0,48,155,24,12,3],["Sun Yellow",255,195,0,0,255,135,0,0,2],
+  ["Glacial Drift",0,130,235,35,0,185,255,85,3],["Coral Reef",255,58,18,35,255,110,45,65,3],["Deep Sea",0,18,110,0,0,68,150,0,3],
+  ["Sunset",255,115,0,0,205,25,145,0,3],
+].map(([name,r1,g1,b1,w1,r2,g2,b2,w2,anim]) => ({name,r1,g1,b1,w1,r2,g2,b2,w2,anim}));
+
+const MASTER_MAP = [
+  {corner:CORNER_FL,rear:false,footwell:true},  {corner:CORNER_FL,rear:false,footwell:false},
+  {corner:CORNER_FR,rear:false,footwell:false}, {corner:CORNER_RL,rear:true, footwell:false},
+  {corner:CORNER_RR,rear:true, footwell:false}, {corner:CORNER_FR,rear:false,footwell:true},
+  {corner:CORNER_RR,rear:true, footwell:true},  {corner:CORNER_RL,rear:true, footwell:true},
+];
+
+const DOORS = [
+  {id:"FL",el:"doorFL",corner:CORNER_FL,mask:MASK_DOOR_FL,rear:false,leds:3},
+  {id:"FR",el:"doorFR",corner:CORNER_FR,mask:MASK_DOOR_FR,rear:false,leds:3},
+  {id:"RL",el:"doorRL",corner:CORNER_RL,mask:MASK_DOOR_RL,rear:true, leds:2},
+  {id:"RR",el:"doorRR",corner:CORNER_RR,mask:MASK_DOOR_RR,rear:true, leds:2},
+];
+
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const u8 = v => clamp(Math.round(v), 0, 255);
+const mixRgbw = (a, b, t) => ({
+  r: a.r+(b.r-a.r)*t, g: a.g+(b.g-a.g)*t, b: a.b+(b.b-a.b)*t, w: a.w+(b.w-a.w)*t
+});
+const scaleRgbw = (c, k) => ({ r:c.r*k, g:c.g*k, b:c.b*k, w:c.w*k });
+const addRgbw = (a, b) => ({ r:a.r+b.r, g:a.g+b.g, b:a.b+b.b, w:a.w+b.w });
+const smoothstep01 = s => s<=0?0:s>=1?1:s*s*(3-2*s);
+
+function modeSwitchEnv(ms) {
+  if (ms <= 0 || ms >= MODE_SWITCH_DURATION_MS) return 0;
+  const s = Math.sin((ms / MODE_SWITCH_DURATION_MS) * Math.PI);
+  return s * s;
+}
+function driveEnv(ms) {
+  if (ms <= 0) return 0;
+  if (ms < DRIVE_RAMP_MS) return smoothstep01(ms / DRIVE_RAMP_MS);
+  if (ms < DRIVE_RAMP_MS + DRIVE_HOLD_MS) return 1;
+  if (ms < DRIVE_DURATION_MS) return smoothstep01((DRIVE_DURATION_MS - ms) / DRIVE_RAMP_MS);
+  return 0;
+}
+function computeAnim(pkt, phaseRad, driftRad, clockMs) {
+  const a = {r:pkt.r1,g:pkt.g1,b:pkt.b1,w:pkt.w1}, b = {r:pkt.r2,g:pkt.g2,b:pkt.b2,w:pkt.w2};
+  if (pkt.anim === ANIM_WAVE) {
+    const hz = Math.max(0.1, pkt.waveSpeed / 25);
+    const t = 0.5 + 0.5 * (pkt.waveDepth / 100) * Math.sin((clockMs * 0.001) * hz * Math.PI * 2 - phaseRad);
+    return mixRgbw(a, b, t);
+  }
+  if (pkt.anim === ANIM_DRIFT) {
+    const t = 0.5 + 0.5 * Math.sin((clockMs / DRIFT_PERIOD_MS) * Math.PI * 2 - driftRad);
+    return mixRgbw(a, b, t);
+  }
+  return a;
+}
+function rgbwToCss(c) {
+  // Approximate SK6812 4200K neutral white lift into sRGB for screen preview
+  const r = u8(c.r + c.w * 0.95), g = u8(c.g + c.w * 0.92), b = u8(c.b + c.w * 0.85);
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+// Persistent NVS simulation
+function loadNvs() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+    if (raw && raw.ver === MB_CONFIG_VERSION) return raw;
+  } catch (_) {}
+  return { ver: MB_CONFIG_VERSION, mode: MODE_OEM, presetIdx: 0 };
+}
+function saveNvs(nvs) { localStorage.setItem(STORAGE_KEY, JSON.stringify(nvs)); }
+
+const nvs = loadNvs();
+const sim = {
+  nowMs: 0,
+  paused: false,
+  masterRunning: true,
+  tunerOpen: nvs.mode === MODE_CUSTOM,
+  dropPct: 0,
+  oemLevel: 0,
+  oemCode: OEM_CODE_NONE,
+  groundOffsetMv: 0,
+  pwmHz: 500,
+  doorMask: 0,
+  lastDriveByte: 0xFF,
+  canLog: [],
+  cfg: {
+    mode: nvs.mode,
+    anim: PRESETS[nvs.presetIdx].anim,
+    r1: PRESETS[nvs.presetIdx].r1, g1: PRESETS[nvs.presetIdx].g1, b1: PRESETS[nvs.presetIdx].b1, w1: PRESETS[nvs.presetIdx].w1,
+    r2: PRESETS[nvs.presetIdx].r2, g2: PRESETS[nvs.presetIdx].g2, b2: PRESETS[nvs.presetIdx].b2, w2: PRESETS[nvs.presetIdx].w2,
+    masterBright: 255, consoleLvl: 100, doorLvl: 100, footwellLvl: 100,
+    waveSpeed: 5, waveDepth: 40, phaseStep: 64,
+    ovR: 0, ovG: 0, ovB: 0, ovW: 255,
+  },
+  presetIdx: nvs.presetIdx,
+  savePending: false, saveDueMs: 0,
+  modeSwitchActive: false, modeSwitchStartMs: 0,
+  driveActive: false, driveStartMs: 0, driveCol: {r:0,g:0,b:0,w:0},
+  lastSyncMs: -9999, burstLeft: 0, nextBurstMs: 0, burstGap: 95,
+  footBlend: [0,0,0,0], lastBlendMs: 0,
+  txCount: 0, rxCount: 0, dropCount: 0,
+  lastPkt: null,
+  dial: { stable: 0, cand: 0, candSince: 0, steps: 0, seqStart: 0, lastStep: 0 },
+  nodes: Object.fromEntries(DOORS.map(d => [d.id, { rx: null, lastRxMs: -9999, blend: 0, lastBlendMs: 0 }])),
+};
+
+function logMsg(msg) {
+  const box = document.getElementById("eventLog");
+  const line = document.createElement("div");
+  line.className = "log-line";
+  line.textContent = `[${(sim.nowMs/1000).toFixed(2)}s] ${msg}`;
+  box.prepend(line);
+  while (box.children.length > 120) box.removeChild(box.lastChild);
+}
+
+function applyPreset(idx) {
+  sim.presetIdx = ((idx % PRESETS.length) + PRESETS.length) % PRESETS.length;
+  const p = PRESETS[sim.presetIdx];
+  Object.assign(sim.cfg, { r1:p.r1,g1:p.g1,b1:p.b1,w1:p.w1, r2:p.r2,g2:p.g2,b2:p.b2,w2:p.w2, anim:p.anim });
+  document.getElementById("selPreset").value = String(sim.presetIdx);
+}
+
+function commitNvs() {
+  nvs.mode = sim.cfg.mode;
+  nvs.presetIdx = sim.presetIdx;
+  saveNvs(nvs);
+  sim.savePending = false;
+  logMsg(`NVS saved: mode=${sim.cfg.mode===MODE_CUSTOM?"CUSTOM":"OEM"} preset=${sim.presetIdx}`);
+}
+
+function buildPacketBytes(pkt) {
+  const buf = new Uint8Array(30);
+  const dv = new DataView(buf.buffer);
+  buf[0] = MB_PROTOCOL_MAGIC; buf[1] = pkt.mode; buf[2] = pkt.anim;
+  buf[3]=pkt.r1; buf[4]=pkt.g1; buf[5]=pkt.b1; buf[6]=pkt.w1;
+  buf[7]=pkt.r2; buf[8]=pkt.g2; buf[9]=pkt.b2; buf[10]=pkt.w2;
+  buf[11]=pkt.masterBright; buf[12]=pkt.consoleLvl; buf[13]=pkt.doorLvl; buf[14]=pkt.footwellLvl;
+  buf[15]=pkt.waveSpeed; buf[16]=pkt.waveDepth; buf[17]=pkt.phaseStep;
+  buf[18]=pkt.doorMask;
+  buf[19]=pkt.ovR; buf[20]=pkt.ovG; buf[21]=pkt.ovB; buf[22]=pkt.ovW;
+  buf[23]=pkt.eventType;
+  dv.setUint16(24, pkt.eventElapsedMs & 0xFFFF, true);
+  dv.setUint32(26, pkt.syncMs >>> 0, true);
+  return buf;
+}
+
+function sendPacket() {
+  if (!sim.masterRunning) return;
+  const pkt = {
+    ...sim.cfg,
+    magic: MB_PROTOCOL_MAGIC,
+    doorMask: sim.cfg.mode === MODE_CUSTOM ? sim.doorMask : 0,
+    eventType: EV_NONE,
+    eventElapsedMs: 0,
+    syncMs: sim.nowMs >>> 0,
+  };
+  if (sim.driveActive) {
+    pkt.eventType = EV_DRIVE; pkt.anim = ANIM_STATIC;
+    pkt.r1 = sim.driveCol.r; pkt.g1 = sim.driveCol.g; pkt.b1 = sim.driveCol.b; pkt.w1 = sim.driveCol.w;
+    pkt.eventElapsedMs = Math.min(65535, sim.nowMs - sim.driveStartMs);
+  } else if (sim.modeSwitchActive) {
+    pkt.eventType = EV_MODE_SWITCH; pkt.anim = ANIM_STATIC;
+    pkt.r1 = CHAMPAGNE.r; pkt.g1 = CHAMPAGNE.g; pkt.b1 = CHAMPAGNE.b; pkt.w1 = CHAMPAGNE.w;
+    pkt.eventElapsedMs = Math.min(65535, sim.nowMs - sim.modeSwitchStartMs);
+  }
+  sim.lastPkt = pkt;
+  sim.lastSyncMs = sim.nowMs;
+  sim.txCount++;
+
+  for (const d of DOORS) {
+    if (Math.random() * 100 < sim.dropPct) { sim.dropCount++; continue; }
+    const node = sim.nodes[d.id];
+    node.rx = { ...pkt };
+    node.lastRxMs = sim.nowMs;
+    sim.rxCount++;
+  }
+}
+
+function queueBurst(copies, gapMs) {
+  sendPacket();
+  if (copies > 1) { sim.burstLeft = copies - 1; sim.burstGap = gapMs; sim.nextBurstMs = sim.nowMs + gapMs; }
+}
+
+function startModeSwitch() {
+  sim.modeSwitchActive = true; sim.modeSwitchStartMs = sim.nowMs; sim.driveActive = false;
+  queueBurst(3, 95);
+  logMsg("Event: MODE_SWITCH (champagne breath, 3.2s)");
+}
+
+function injectCan(id, bytes) {
+  sim.canLog.unshift({ id, dlc: bytes.length, data: bytes, ms: sim.nowMs });
+  if (sim.canLog.length > 16) sim.canLog.pop();
+  if (id === 0x236 && bytes.length >= 2) {
+    const raw = bytes[1];
+    const mask = (raw&1?1:0)|(raw&2?2:0)|(raw&4?4:0)|(raw&8?8:0);
+    if (mask !== sim.doorMask) {
+      sim.doorMask = mask;
+      if (sim.cfg.mode === MODE_CUSTOM) queueBurst(3, 95);
+      logMsg(`CAN 0x236 doorMask=0x${mask.toString(16).padStart(2,"0")}`);
+    }
+  } else if (id === 0x240 && bytes.length >= 1) {
+    const dm = bytes[0] & 0x0F;
+    const first = sim.lastDriveByte === 0xFF;
+    if (dm !== sim.lastDriveByte) {
+      sim.lastDriveByte = dm;
+      const map = { 1:{r:0,g:255,b:70,w:0}, 2:{r:0,g:145,b:255,w:35}, 3:{r:255,g:90,b:0,w:0}, 4:{r:255,g:0,b:0,w:0} 5:{r:165,g:0,b:255,w:0} };
+      if (!first && sim.cfg.mode === MODE_CUSTOM && !sim.modeSwitchActive && map[dm]) {
+        sim.driveCol = map[dm]; sim.driveActive = true; sim.driveStartMs = sim.nowMs;
+        queueBurst(3, 85);
+        logMsg(`CAN 0x240 driveMode=0x${dm.toString(16)} (5.6s event)`);
+      } else {
+        logMsg(`CAN 0x240 driveMode=0x${dm.toString(16)} ${first?"(first-seen ignored)":"(ignored)"}`);
+      }
+    }
+  }
+}
+
+function stepDial(dir) {
+  const ring = [OEM_CODE_NEUTRAL, OEM_CODE_AMBER, OEM_CODE_ICE];
+  const curIdx = ring.indexOf(sim.oemCode);
+  const nextCode = ring[( (curIdx < 0 ? 0 : curIdx) + (dir > 0 ? 1 : 2) ) % 3];
+  sim.oemCode = nextCode;
+  document.getElementById("selOemCode").value = String(nextCode);
+
+  const d = sim.dial;
+  d.cand = nextCode; d.candSince = sim.nowMs;
+  const elapsed = sim.nowMs - d.candSince;
+  if (elapsed < DIAL_DEBOUNCE_MS) { /* simulated instant step still advances ring */ }
+  const prev = d.stable || OEM_CODE_NEUTRAL;
+  d.stable = nextCode;
+  if (sim.modeSwitchActive) { document.getElementById("dialStatus").textContent = "Ignored (champagne breath)"; return; }
+  if (sim.cfg.mode === MODE_OEM && dir < 0) { d.steps = 0; document.getElementById("dialStatus").textContent = "OEM CCW: no-op"; return; }
+
+  const newSeq = d.steps === 0 || (sim.nowMs - d.seqStart) > DIAL_WINDOW_MS || (sim.nowMs - d.lastStep) > DIAL_MAX_GAP_MS || (d.steps > 0) !== (dir > 0);
+  if (newSeq) { d.steps = 0; d.seqStart = sim.nowMs; }
+  d.steps += dir; d.lastStep = sim.nowMs;
+
+  if (sim.cfg.mode === MODE_OEM && d.steps >= DIAL_STEPS_TO_SWITCH) {
+    d.steps = 0; sim.cfg.mode = MODE_CUSTOM; sim.tunerOpen = true;
+    startModeSwitch(); commitNvs();
+  } else if (sim.cfg.mode === MODE_CUSTOM && d.steps <= -DIAL_STEPS_TO_SWITCH) {
+    d.steps = 0; sim.cfg.mode = MODE_OEM; sim.tunerOpen = false;
+    startModeSwitch(); commitNvs();
+  } else if (sim.cfg.mode === MODE_CUSTOM) {
+    applyPreset(sim.presetIdx + dir);
+    sim.savePending = true; sim.saveDueMs = sim.nowMs + PRESET_SAVE_HOLD_MS;
+    queueBurst(2, 110);
+  }
+  document.getElementById("dialStatus").textContent = `Seq: ${d.steps} (window ${(sim.nowMs-d.seqStart)}ms)`;
+}
+
+// Simulated /api/* router for the Tuner iframe
+function handleSimApi(path, method, bodyStr) {
+  const duty = OEM_DUTY_PCT[sim.oemLevel] / 100;
+  const blueDuty = sim.oemCode === OEM_CODE_ICE || sim.oemCode === OEM_CODE_NEUTRAL ? duty : duty * 0.2;
+  const amberDuty = sim.oemCode === OEM_CODE_AMBER || sim.oemCode === OEM_CODE_NEUTRAL ? duty : 0;
+
+  if (path === "/api/presets") return { status: 200, data: { presets: PRESETS } };
+  if (path === "/api/oem") return {
+    status: 200,
+    data: {
+      blueDuty, amberDuty, level: sim.oemLevel,
+      brightness: OEM_BRIGHT_PCT[sim.oemLevel] / 100,
+      groundOffsetMv: sim.groundOffsetMv,
+      blueHz: sim.oemLevel ? sim.pwmHz : 0,
+      amberHz: sim.oemLevel ? sim.pwmHz : 0,
+      code: sim.oemCode, windowUs: PWM_WINDOW_US,
+    }
+  };
+  if (path === "/api/can-log") return {
+    status: 200,
+    data: {
+      canReady: true,
+      frames: sim.canLog.map(f => ({
+        id: "0x" + f.id.toString(16).toUpperCase().padStart(3, "0"),
+        msAgo: Math.max(0, sim.nowMs - f.ms),
+        data: Array.from(f.data).map(b => b.toString(16).toUpperCase().padStart(2,"0")).join(" "),
+      })),
+    }
+  };
+  if (path === "/api/wifi-close" && method === "POST") {
+    queueBurst(2, 100); sim.tunerOpen = false; logMsg("Tuner closed via /api/wifi-close");
+    return { status: 200, data: { ok: true } };
+  }
+  if (path === "/api/state" && method === "POST") {
+    const b = JSON.parse(bodyStr || "{}");
+    const prevMode = sim.cfg.mode, prevPreset = sim.presetIdx;
+    if (typeof b.presetIdx === "number") { sim.cfg.mode = MODE_CUSTOM; applyPreset(b.presetIdx); }
+    if (typeof b.mode === "number") sim.cfg.mode = clamp(b.mode, 0, 1);
+    if (typeof b.masterBright === "number") sim.cfg.masterBright = clamp(b.masterBright, 0, 255);
+    if (typeof b.consoleLvl === "number") sim.cfg.consoleLvl = clamp(b.consoleLvl, 0, 100);
+    if (typeof b.doorLvl === "number") sim.cfg.doorLvl = clamp(b.doorLvl, 0, 100);
+    if (typeof b.footwellLvl === "number") sim.cfg.footwellLvl = clamp(b.footwellLvl, 0, 100);
+    if (sim.cfg.mode !== prevMode) { if (sim.cfg.mode === MODE_CUSTOM) sim.tunerOpen = true; startModeSwitch(); commitNvs(); }
+    else queueBurst(2, 120);
+    if (sim.presetIdx !== prevPreset) { sim.savePending = true; sim.saveDueMs = sim.nowMs + PRESET_SAVE_HOLD_MS; }
+  }
+  return {
+    status: sim.tunerOpen ? 200 : 503,
+    data: {
+      ...sim.cfg, presetIdx: sim.presetIdx, canReady: true, doorMask: sim.doorMask,
+    }
+  };
+}
+
+// Build embedded Tuner HTML with fetch intercepted to handleSimApi
+function initTunerIframe() {
+  const doc = document.getElementById("tunerFrame").contentDocument;
+  doc.open();
+  doc.write(`<!DOCTYPE html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>MB Ambient Tuner (Sim)</title><style>
+    body{margin:0;font:15px/1.4 system-ui,sans-serif;background:#0f1115;color:#f3f4f6;padding:16px}
+    .grid{display:grid;gap:12px;max-width:760px;margin:0 auto}
+    section{background:#1a1d24;border:1px solid #2d323c;border-radius:12px;padding:14px}
+    h2{margin:0 0 10px;font-size:14px}
+    .seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid #2d323c;border-radius:8px;overflow:hidden}
+    .seg button{padding:10px;border:0;background:transparent;color:#f3f4f6;cursor:pointer}
+    .seg button[aria-pressed="true"]{background:#3b82f6;color:#fff}
+    .presets{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:6px;max-height:240px;overflow:auto}
+    .presets button{text-align:left;padding:8px;border-radius:8px;border:1px solid #2d323c;background:transparent;color:#f3f4f6;cursor:pointer;font-size:12px}
+    .presets button[aria-pressed="true"]{border:2px solid #3b82f6}
+    .swatch{display:block;height:6px;border-radius:3px;margin-bottom:4px}
+    .slider{display:grid;grid-template-columns:1fr auto;gap:4px;margin-bottom:10px}
+    .slider input{grid-column:1/-1}
+    dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:0;font-size:13px}
+    table{width:100%;border-collapse:collapse;font-size:12px}
+    th,td{text-align:left;padding:4px;border-bottom:1px solid #2d323c}
+    .off{color:#f87171;border:1px solid #f87171;padding:10px;border-radius:8px;margin-bottom:12px}
+  </style></head><body><div class="grid">
+    <div id="offBanner" class="off" style="display:none">Tuner AP closed (OEM mode or /api/wifi-close). Reopen via 6× CW dial or "Open Tuner AP".</div>
+    <section><h2>Mode</h2><div class="seg"><button id="mOem">OEM</button><button id="mCustom">Custom</button></div></section>
+    <section><h2>Presets (42)</h2><div id="presets" class="presets"></div></section>
+    <section><h2>Sliders (RAM only)</h2>
+      <div class="slider"><label>Overall <span id="vMB"></span></label><input id="sMB" type="range" min="0" max="255"></div>
+      <div class="slider"><label>Console <span id="vCL"></span></label><input id="sCL" type="range" min="0" max="100"></div>
+      <div class="slider"><label>Doors <span id="vDL"></span></label><input id="sDL" type="range" min="0" max="100"></div>
+      <div class="slider"><label>Footwells <span id="vFL"></span></label><input id="sFL" type="range" min="0" max="100"></div>
+    </section>
+    <section><h2>Car Readings (/api/oem)</h2><dl id="oemDl"></dl></section>
+    <section><h2>CAN Log (/api/can-log) <button id="canRef" style="float:right">Refresh</button></h2>
+      <table><thead><tr><th>ID</th><th>Age</th><th>Data</th></tr></thead><tbody id="canTb"></tbody></table>
+    </section>
+    <section><button id="closeBtn">Close tuner (/api/wifi-close)</button></section>
+  </div>
+  <script>
+    const api = async (path, opt) => {
+      const res = parent.handleSimApi(path, (opt&&opt.method)||"GET", opt&&opt.body);
+      if (res.status >= 400) throw new Error("offline");
+      return res.data;
+    };
+    const ANIM = {0:"Static",2:"Wave",3:"Drift"}, CODE = {0:"Off",1:"Amber",2:"Ice",3:"Neutral"};
+    let presets = [];
+    async function refresh() {
+      try {
+        const s = await api("/api/state");
+        document.getElementById("offBanner").style.display = "none";
+        document.getElementById("mOem").setAttribute("aria-pressed", String(s.mode===0));
+        document.getElementById("mCustom").setAttribute("aria-pressed", String(s.mode===1));
+        for (const [id,key,lbl] of [["sMB","masterBright","vMB"],["sCL","consoleLvl","vCL"],["sDL","doorLvl","vDL"],["sFL","footwellLvl","vFL"]]) {
+          const inp = document.getElementById(id);
+          if (document.activeElement !== inp) inp.value = s[key];
+          document.getElementById(lbl).textContent = key==="masterBright" ? Math.round(s[key]/255*100)+"%" : s[key]+"%";
+        }
+        document.querySelectorAll("#presets button").forEach((b,i) => b.setAttribute("aria-pressed", String(i===s.presetIdx)));
+        const o = await api("/api/oem");
+        document.getElementById("oemDl").innerHTML =
+          "<dt>Level</dt><dd>"+o.level+"</dd><dt>Brightness</dt><dd>"+Math.round(o.brightness*100)+"%</dd>"+
+          "<dt>Colour</dt><dd>"+(CODE[o.code]||o.code)+"</dd><dt>Ground</dt><dd>"+o.groundOffsetMv+" mV</dd>"+
+          "<dt>Freq</dt><dd>"+o.blueHz+" Hz</dd>";
+        const c = await api("/api/can-log");
+        document.getElementById("canTb").innerHTML = (c.frames||[]).map(f=>"<tr><td>"+f.id+"</td><td>"+f.msAgo+"</td><td>"+f.data+"</td></tr>").join("");
+      } catch (_) { document.getElementById("offBanner").style.display = "block"; }
+    }
+    (async () => {
+      presets = (await api("/api/presets")).presets;
+      const box = document.getElementById("presets");
+      presets.forEach((p,i) => {
+        const b = document.createElement("button");
+        const sw = "rgb("+p.r1+","+p.g1+","+p.b1+")";
+        b.innerHTML = "<span class='swatch' style='background:"+sw+"'></span>"+p.name+"<br><small>"+ANIM[p.anim]+"</small>";
+        b.onclick = async () => { await api("/api/state",{method:"POST",body:JSON.stringify({presetIdx:i})}); refresh(); };
+        box.appendChild(b);
+      });
+      document.getElementById("mOem").onclick = async () => { await api("/api/state",{method:"POST",body:JSON.stringify({mode:0})}); refresh(); };
+      document.getElementById("mCustom").onclick = async () => { await api("/api/state",{method:"POST",body:JSON.stringify({mode:1})}); refresh(); };
+      for (const [id,key] of [["sMB","masterBright"],["sCL","consoleLvl"],["sDL","doorLvl"],["sFL","footwellLvl"]]) {
+        document.getElementById(id).oninput = async (e) => { await api("/api/state",{method:"POST",body:JSON.stringify({[key]:Number(e.target.value)})}); refresh(); };
+      }
+      document.getElementById("canRef").onclick = refresh;
+      document.getElementById("closeBtn").onclick = async () => { await api("/api/wifi-close",{method:"POST"}); refresh(); };
+      refresh(); setInterval(refresh, 1000);
+    })();
+  <\/script></body></html>`);
+  doc.close();
+}
+
+function renderFrame() {
+  const oemBright = OEM_BRIGHT_PCT[sim.oemLevel] / 100;
+  const bootFade = sim.nowMs < SOFT_START_MS ? Math.pow(Math.sin((sim.nowMs / SOFT_START_MS) * Math.PI * 0.5), 2) : 1;
+  const bright = sim.cfg.masterBright / 255;
+  const courtesy = { r: sim.cfg.ovR, g: sim.cfg.ovG, b: sim.cfg.ovB, w: sim.cfg.ovW };
+
+  let evEnv = 0, evCol = {r:0,g:0,b:0,w:0};
+  if (sim.driveActive) {
+    evEnv = driveEnv(sim.nowMs - sim.driveStartMs);
+    evCol = scaleRgbw(sim.driveCol, bright * oemBright * bootFade);
+  } else if (sim.modeSwitchActive) {
+    evEnv = modeSwitchEnv(sim.nowMs - sim.modeSwitchStartMs);
+    evCol = scaleRgbw(CHAMPAGNE, bright * oemBright * bootFade);
+  }
+
+  // Master chain
+  for (let i = 0; i < MASTER_MAP.length; i++) {
+    const el = document.getElementById("led" + i);
+    const m = MASTER_MAP[i];
+    if (sim.oemLevel === 0) {
+      el.style.background = "#090b0f"; el.classList.add("dead");
+      el.innerHTML = `${el.dataset.label}<small>OFF (lvl 0)</small>`;
+      continue;
+    }
+    el.classList.remove("dead");
+    let c;
+    if (sim.cfg.mode === MODE_OEM) {
+      c = scaleRgbw(OEM_COL[sim.oemCode] || {r:0,g:0,b:0,w:0}, oemBright * bootFade);
+    } else {
+      const zone = (m.footwell ? sim.cfg.footwellLvl : sim.cfg.consoleLvl) / 100;
+      c = computeAnim(sim.cfg, m.corner * (sim.cfg.phaseStep / 255) * Math.PI, m.rear ? Math.PI * 0.5 : 0, sim.nowMs);
+      c = scaleRgbw(c, bright * zone * oemBright * bootFade);
+    }
+    if (evEnv > 0) c = mixRgbw(c, evCol, evEnv);
+    if (m.footwell) {
+      const b = sim.footBlend[m.corner];
+      const keep = 1 - b * (1 - AJAR_COLOUR_DIM_PCT / 100);
+      c = addRgbw(scaleRgbw(c, keep), scaleRgbw(courtesy, b));
+    }
+    el.style.background = rgbwToCss(c);
+    el.innerHTML = `${el.dataset.label}<small>${u8(c.r)},${u8(c.g)},${u8(c.b)},${u8(c.w)}</small>`;
+  }
+
+  // Door nodes
+  for (const d of DOORS) {
+    const box = document.getElementById(d.el);
+    const node = sim.nodes[d.id];
+    const linked = node.rx !== null && (sim.nowMs - node.lastRxMs) < OEM_FALLBACK_MS;
+    const customActive = linked && node.rx.mode === MODE_CUSTOM;
+    const sinceRx = sim.nowMs - node.lastRxMs;
+    const evType = (linked && sinceRx < EVENT_FRESH_MS) ? node.rx.eventType : EV_NONE;
+    const evMs = (node.rx ? node.rx.eventElapsedMs : 0) + sinceRx;
+    const clk = linked ? (node.rx.syncMs + sinceRx) : sim.nowMs;
+
+    let base;
+    if (sim.oemLevel === 0) {
+      base = {r:0,g:0,b:0,w:0};
+    } else if (!customActive) {
+      base = scaleRgbw(OEM_COL[sim.oemCode] || {r:0,g:0,b:0,w:0}, oemBright);
+    } else {
+      const rx = node.rx;
+      base = computeAnim(rx, d.corner * (rx.phaseStep / 255) * Math.PI, d.rear ? Math.PI * 0.5 : 0, clk);
+      base = scaleRgbw(base, (rx.masterBright / 255) * (rx.doorLvl / 100) * oemBright);
+    }
+    if (sim.oemLevel > 0 && evType !== EV_NONE && node.rx) {
+      const env = evType === EV_DRIVE ? driveEnv(evMs) : modeSwitchEnv(evMs);
+      if (env > 0) base = mixRgbw(base, scaleRgbw({r:node.rx.r1,g:node.rx.g1,b:node.rx.b1,w:node.rx.w1}, (node.rx.masterBright/255)*oemBright), env);
+    }
+    const keep = 1 - node.blend * (1 - AJAR_COLOUR_DIM_PCT / 100);
+    const doorCol = sim.oemLevel === 0 ? {r:0,g:0,b:0,w:0} : addRgbw(scaleRgbw(base, keep), scaleRgbw(courtesy, node.blend));
+
+    const isAjar = (sim.doorMask & d.mask) !== 0;
+    box.classList.toggle("ajar", isAjar);
+    box.classList.toggle("fallback", !linked);
+
+    const names = d.leds === 3 ? ["Strip","Handle","Pocket"] : ["Strip","Handle"];
+    const trims = [1, customActive ? HANDLE_LEVEL_PCT/100 : 1, customActive ? POCKET_LEVEL_PCT/100 : 1];
+    box.innerHTML = `<div style="display:flex;justify-content:space-between"><strong>DOOR_${d.id}</strong><span>${sim.oemLevel===0?"DEAD":linked?(customActive?"CUSTOM":"OEM"):"FALLBACK"}</span></div>` +
+      names.map((n,idx) => {
+        const out = scaleRgbw(doorCol, trims[idx]);
+        return `<div class="led ${sim.oemLevel===0?"dead":""}" style="background:${rgbwToCss(out)};min-height:26px">${n}<small>${u8(out.r)},${u8(out.g)},${u8(out.b)},${u8(out.w)}</small></div>`;
+      }).join("");
+  }
+
+  // Header & telemetry
+  document.getElementById("pillMode").textContent = `Mode: ${sim.cfg.mode === MODE_CUSTOM ? "CUSTOM" : "OEM"}`;
+  document.getElementById("pillLevel").textContent = `Level: ${sim.oemLevel}`;
+  const evLabel = sim.driveActive ? "DRIVE" : sim.modeSwitchActive ? "MODE_SWITCH" : "NONE";
+  document.getElementById("pillEvent").textContent = `Event: ${evLabel}`;
+  const linkPill = document.getElementById("pillLink");
+  linkPill.textContent = sim.masterRunning ? "Master: TX" : "Master: STOPPED";
+  linkPill.className = "pill " + (sim.masterRunning ? "ok" : "bad");
+  document.getElementById("pillClock").textContent = `t = ${(sim.nowMs/1000).toFixed(1)}s`;
+
+  if (sim.lastPkt) {
+    const bytes = buildPacketBytes(sim.lastPkt);
+    document.getElementById("hexDump").textContent = Array.from(bytes).map(b => b.toString(16).toUpperCase().padStart(2,"0")).join(" ");
+    document.getElementById("pktStats").textContent = `TX ${sim.txCount} · RX ${sim.rxCount} · DROP ${sim.dropCount}`;
+  }
+}
+
+function tick(dtMs) {
+  if (sim.paused) return;
+  sim.nowMs += dtMs;
+
+  if (sim.savePending && sim.nowMs >= sim.saveDueMs) commitNvs();
+  if (sim.modeSwitchActive && sim.nowMs >= sim.modeSwitchStartMs + MODE_SWITCH_DURATION_MS) { sim.modeSwitchActive = false; queueBurst(2, 90); }
+  if (sim.driveActive && sim.nowMs >= sim.driveStartMs + DRIVE_DURATION_MS) { sim.driveActive = false; queueBurst(2, 90); }
+
+  if (sim.burstLeft > 0 && sim.nowMs >= sim.nextBurstMs) { sendPacket(); sim.burstLeft--; sim.nextBurstMs = sim.nowMs + sim.burstGap; }
+  if (sim.burstLeft === 0 && sim.nowMs - sim.lastSyncMs >= SYNC_HEARTBEAT_MS) sendPacket();
+  if ((sim.modeSwitchActive || sim.driveActive) && sim.nowMs - sim.lastSyncMs >= EVENT_SYNC_MS) sendPacket();
+
+  const dtFrac = clamp(dtMs / AJAR_RAMP_MS, 0, 1);
+  const fMasks = [MASK_DOOR_FL, MASK_DOOR_FR, MASK_DOOR_RL, MASK_DOOR_RR];
+  for (let c = 0; c < 4; c++) {
+    const open = sim.cfg.mode === MODE_CUSTOM && (sim.doorMask & fMasks[c]) !== 0;
+    sim.footBlend[c] = clamp(sim.footBlend[c] + (open ? dtFrac : -dtFrac), 0, 1);
+  }
+  for (const d of DOORS) {
+    const node = sim.nodes[d.id];
+    const linked = node.rx !== null && (sim.nowMs - node.lastRxMs) < OEM_FALLBACK_MS;
+    const open = linked && node.rx.mode === MODE_CUSTOM && (node.rx.doorMask & d.mask) !== 0;
+    node.blend = clamp(node.blend + (open ? dtFrac : -dtFrac), 0, 1);
+  }
+  renderFrame();
+}
+
+// Wire UI
+for (let i = 0; i < MASTER_MAP.length; i++) {
+  const el = document.getElementById("led" + i);
+  el.dataset.label = el.textContent;
+}
+const selPreset = document.getElementById("selPreset");
+PRESETS.forEach((p, i) => {
+  const opt = document.createElement("option");
+  opt.value = String(i);
+  opt.textContent = `${i}: ${p.name} (${p.anim===0?"Static":p.anim===2?"Wave":"Drift"})`;
+  selPreset.appendChild(opt);
+});
+selPreset.value = String(sim.presetIdx);
+selPreset.onchange = () => { sim.cfg.mode = MODE_CUSTOM; applyPreset(Number(selPreset.value)); sim.savePending = true; sim.saveDueMs = sim.nowMs + PRESET_SAVE_HOLD_MS; queueBurst(2, 110); };
+
+document.getElementById("tabSim").onclick = () => {
+  tabSim.setAttribute("aria-selected","true"); tabTuner.setAttribute("aria-selected","false");
+  viewSim.classList.remove("hidden"); viewTuner.classList.add("hidden");
+};
+document.getElementById("tabTuner").onclick = () => {
+  tabTuner.setAttribute("aria-selected","true"); tabSim.setAttribute("aria-selected","false");
+  viewTuner.classList.remove("hidden"); viewSim.classList.add("hidden");
+  if (!tunerFrame.dataset.loaded) { initTunerIframe(); tunerFrame.dataset.loaded = "1"; }
+};
+
+btnPause.onclick = () => { sim.paused = !sim.paused; btnPause.textContent = sim.paused ? "Resume" : "Pause"; };
+btnResetFlash.onclick = () => { localStorage.removeItem(STORAGE_KEY); logMsg("Cleared localStorage NVS"); };
+dialCW.onclick = () => stepDial(1);
+dialCCW.onclick = () => stepDial(-1);
+dial6CW.onclick = () => { for (let i=0;i<6;i++) stepDial(1); };
+dial6CCW.onclick = () => { for (let i=0;i<6;i++) stepDial(-1); };
+
+rngLevel.oninput = () => { sim.oemLevel = Number(rngLevel.value); lblLevel.textContent = sim.oemLevel; };
+selOemCode.onchange = () => { sim.oemCode = Number(selOemCode.value); };
+rngGround.oninput = () => { sim.groundOffsetMv = Number(rngGround.value); lblGround.textContent = sim.groundOffsetMv; };
+rngHz.oninput = () => { sim.pwmHz = Number(rngHz.value); lblHz.textContent = sim.pwmHz; };
+rngDrop.oninput = () => { sim.dropPct = Number(rngDrop.value); lblDrop.textContent = sim.dropPct + "%"; };
+rngWaveSpeed.oninput = () => { sim.cfg.waveSpeed = Number(rngWaveSpeed.value); lblWaveSpeed.textContent = sim.cfg.waveSpeed; queueBurst(2, 95); };
+rngWaveDepth.oninput = () => { sim.cfg.waveDepth = Number(rngWaveDepth.value); lblWaveDepth.textContent = sim.cfg.waveDepth + "%"; queueBurst(2, 95); };
+rngPhaseStep.oninput = () => { sim.cfg.phaseStep = Number(rngPhaseStep.value); lblPhaseStep.textContent = sim.cfg.phaseStep; queueBurst(2, 95); };
+
+for (const [id, mask] of [["doorBtnFL",1],["doorBtnFR",2],["doorBtnRL",4],["doorBtnRR",8]]) {
+  document.getElementById(id).onclick = (e) => {
+    const next = sim.doorMask ^ mask;
+    e.currentTarget.classList.toggle("active", (next & mask) !== 0);
+    injectCan(0x236, [0x00, next, 0x00, 0x00]);
+  };
+}
+document.querySelectorAll("[data-drive]").forEach(b => {
+  b.onclick = () => injectCan(0x240, [Number(b.dataset.drive)]);
+});
+
+btnMasterStop.onclick = () => {
+  sim.masterRunning = !sim.masterRunning;
+  btnMasterStop.textContent = sim.masterRunning ? "Stop Master TX" : "Start Master TX";
+  logMsg(sim.masterRunning ? "Master TX resumed" : "Master TX stopped (doors should fall back in 2000ms)");
+};
+btnReopenTuner.onclick = () => { sim.tunerOpen = true; logMsg("Tuner AP opened"); };
+
+logMsg("Simulator ready (NVS loaded)");
+sendPacket();
+renderFrame();
+let lastFrame = performance.now();
+setInterval(() => {
+  const now = performance.now();
+  tick(Math.min(100, now - lastFrame));
+  lastFrame = now;
+}, 33);
+</script>
+</body>
+</html>
