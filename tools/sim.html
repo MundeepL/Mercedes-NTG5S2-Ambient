@@ -254,7 +254,7 @@
         <button data-drive="2" type="button">0x02 Blue - Comfort</button>
         <button data-drive="3" type="button">0x03 Orange - Sport</button>
         <button data-drive="4" type="button">0x04 Red - Sport+</button>
-        <button data-drive="4" type="button">0x05 Purple - individual</button>
+        <button data-drive="5" type="button">0x05 Purple - individual</button>
       </div>
     </section>
 
@@ -552,7 +552,7 @@ function injectCan(id, bytes) {
     const first = sim.lastDriveByte === 0xFF;
     if (dm !== sim.lastDriveByte) {
       sim.lastDriveByte = dm;
-      const map = { 1:{r:0,g:255,b:70,w:0}, 2:{r:0,g:145,b:255,w:35}, 3:{r:255,g:90,b:0,w:0}, 4:{r:255,g:0,b:0,w:0} 5:{r:165,g:0,b:255,w:0} };
+      const map = { 1:{r:0,g:255,b:70,w:0}, 2:{r:0,g:145,b:255,w:35}, 3:{r:255,g:90,b:0,w:0}, 4:{r:255,g:0,b:0,w:0}, 5:{r:165,g:0,b:255,w:0} };
       if (!first && sim.cfg.mode === MODE_CUSTOM && !sim.modeSwitchActive && map[dm]) {
         sim.driveCol = map[dm]; sim.driveActive = true; sim.driveStartMs = sim.nowMs;
         queueBurst(3, 85);
