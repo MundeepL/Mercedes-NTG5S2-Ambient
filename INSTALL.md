@@ -25,17 +25,17 @@ Buck OUT (5.00V) ──┬──[470 µF 16V]──> ESP32 5V
 ```
 ### Slaves Wiring Diagram
 ```text
-Factory 3-Pin Plug (Brown = GND, Blue & Yellow = +12 V PWM)
- ├─ Blue   (+12 V PWM) ──┬──[15 kΩ]──┬──[3.3 kΩ]── GND  (to GPIO 2)
+Door 3-Pin Plug (Brown = GND, Blue & Yellow = +12 V PWM)
+ ├─ Blue   (+12 V PWM) ──┬──[15 kΩ 1/4W]──┬──[3.3 kΩ 1/4W]── GND  (to GPIO 2)
  │                       └──|>| (1N5819) ──┐
- │                                         ├──[100 µF 25 V+]──> Buck IN+
- ├─ Yellow (+12 V PWM) ──┬──[15 kΩ]──┬──[3.3 kΩ]── GND  (to GPIO 3)
- │                       └──|>| (1N5819) ──┘
- └─ Brown  (GND) ────────────────────────────────────────────> Buck IN-
+ │                                         ├──[10 Ω 0.5W]──┬──[1000 µF 25V]──> Buck IN+
+ ├─ Yellow (+12 V PWM) ──┬──[15 kΩ 1/4W]──┬──[3.3 kΩ 1/4W]── GND  (to GPIO 3)
+ │                       └──|>| (1N5819) ──┘               │
+ └─ Brown  (GND) ──────────────────────────────────────────┴─────────────────> Buck IN-
 
-Buck OUT (5.00 V) ──┬──[470 µF 16 V+]──> ESP32 5V (unplug 5V before USB flash)
-                    └──> SK6812 +5V
+Buck OUT (5.00 V) ──┬──[470 µF 16V]──> ESP32 5V (unplug 5V before USB flash)
+                    └──> SK6812 +5V (3 LEDs)
 Buck GND ───────────┴──> ESP32 GND & SK6812 GND
 
-ESP32 GPIO 4 ──[330 Ω]──> SK6812 Data In
+ESP32 GPIO 4 ──[330 Ω 1/4W]──> SK6812 Data In
 ```
